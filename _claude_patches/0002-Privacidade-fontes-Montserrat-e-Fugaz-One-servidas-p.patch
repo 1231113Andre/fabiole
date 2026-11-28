@@ -1,0 +1,89 @@
+From b33f2f9e4a2e991233c80d65a46a7b540c52e700 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?1231113=20Andr=C3=A9=20Silva?= <1231113@isep.ipp.pt>
+Date: Sat, 28 Nov 2026 14:13:06 +0000
+Subject: [PATCH 2/3] =?UTF-8?q?Privacidade:=20fontes=20Montserrat=20e=20Fu?=
+ =?UTF-8?q?gaz=20One=20servidas=20pelo=20pr=C3=B3prio=20site?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Substitui os @import do Google Fonts por next/font. As fontes são
+descarregadas no build e servidas a partir do domínio do site, pelo que
+o navegador dos visitantes deixa de enviar o IP ao Google. Define também
+lang="pt-PT".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0113n5gJ8VUXfyAzgq9fwVjM
+---
+ src/app/globals.css |  7 +++----
+ src/app/layout.tsx  | 18 +++++++++++++++++-
+ 2 files changed, 20 insertions(+), 5 deletions(-)
+
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 560296e..2f88ef5 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -1,6 +1,5 @@
+ /* Tailwind CSS v4 */
+-@import url("https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap");
+-@import url("https://fonts.googleapis.com/css2?family=Fugaz+One&display=swap");
++/* Montserrat and Fugaz One are self-hosted via next/font in app/layout.tsx (no Google Fonts requests) */
+ @import "tailwindcss";
+ 
+ 
+@@ -9,8 +8,8 @@
+ 
+ @theme {
+   /* Fonts */
+-  --font-montserrat: "Montserrat", sans-serif;
+-  --font-fugazone: "Fugaz One", cursive;
++  --font-montserrat: var(--font-montserrat-self), "Montserrat", sans-serif;
++  --font-fugazone: var(--font-fugazone-self), "Fugaz One", cursive;
+ 
+   /* Colors */
+   --color-background: var(--background);
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 9b77274..1826c3d 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -1,5 +1,6 @@
+ 
+ import type { Metadata } from "next";
++import { Montserrat, Fugaz_One } from "next/font/google";
+ 
+ import { QueryProvider } from "@/lib/react-query/QueryProvider";
+ import ConditionalLayoutWrapper from "./components/ConditionalLayoutWrapper";
+@@ -10,6 +11,21 @@ import ServerNavbar from "@/components/navbar/ServerNavbar";
+ import { NotificationProvider } from "@/components/NotificationContext";
+ import "./globals.css";
+ 
++// Fonts are downloaded at build time and served from this site (no requests to Google from visitors' browsers)
++const montserrat = Montserrat({
++  subsets: ["latin", "latin-ext"],
++  weight: ["400", "500", "600", "700"],
++  display: "swap",
++  variable: "--font-montserrat-self",
++});
++
++const fugazOne = Fugaz_One({
++  subsets: ["latin", "latin-ext"],
++  weight: "400",
++  display: "swap",
++  variable: "--font-fugazone-self",
++});
++
+ export const metadata: Metadata = {
+   title: {
+     default: "Fábio Lé — Personal Trainer em Gaia | Treino Online",
+@@ -70,7 +86,7 @@ export default async function RootLayout({
+   children: React.ReactNode;
+ }>) {
+   return (
+-    <html lang="en" suppressHydrationWarning>
++    <html lang="pt-PT" className={`${montserrat.variable} ${fugazOne.variable}`} suppressHydrationWarning>
+       <head>
+         {/* Preload critical Font Awesome webfonts for immediate SSR rendering */}
+         <link
+-- 
+2.43.0
+

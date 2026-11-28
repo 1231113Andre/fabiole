@@ -1,0 +1,1018 @@
+From 5902c92d8ad0c157e039828aea5c64673220aaa3 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?1231113=20Andr=C3=A9=20Silva?= <1231113@isep.ipp.pt>
+Date: Sat, 28 Nov 2026 14:13:06 +0000
+Subject: [PATCH 1/3] =?UTF-8?q?Avalia=C3=A7=C3=B5es:=20classifica=C3=A7?=
+ =?UTF-8?q?=C3=B5es=20calculadas=20a=20partir=20das=20tabelas=20de=20refer?=
+ =?UTF-8?q?=C3=AAncia?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Os resultados das pesagens e avaliações não batiam com as tabelas de
+referência mostradas ao cliente (ex.: 17% MG num homem 18-29 dava
+"Bom (Saudável)" quando a tabela diz "Médio").
+
+Causas:
+- Os limites de massa gorda e SMI estavam escritos à mão no código
+  (composition.ts / references.ts) e divergiam dos JSON em
+  src/lib/data/references. Agora todos os limites (massa gorda, SMI,
+  flexões, abdominais, milha) são lidos desses JSON: as tabelas mostradas
+  passam a ser a única fonte de verdade.
+- No admin (tabela, modal e inserção em massa) as flexões eram
+  classificadas com a tabela dos abdominais (classifySitUps).
+- A tabela de avaliações do admin não tinha coluna de classificação
+  dos abdominais.
+- No admin eram mostrados os resultados gravados na BD (calculados com
+  os limites antigos) em vez de recalcular a partir do valor medido.
+- Tooltip do género comparava com 'M' e mostrava sempre "Feminino".
+
+Género desconhecido ("Outro") deixa de cair silenciosamente na tabela
+feminina e passa a não ter classificação.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0113n5gJ8VUXfyAzgq9fwVjM
+---
+ .../components/avaliacoes/AvaliacaoModal.tsx  |  11 +-
+ .../components/avaliacoes/AvaliacoesTable.tsx |  66 ++-
+ .../[id]/components/pesagens/PesagemRow.tsx   |  20 +-
+ .../components/pesagens/usePesagemForm.ts     |  14 +-
+ .../users/bulk/components/useBulkState.ts     |   4 +-
+ src/lib/api/services/UserService.ts           |   7 +-
+ src/lib/body-metrics/composition.ts           |  85 +---
+ src/lib/body-metrics/fitness.ts               |  50 +-
+ src/lib/body-metrics/references.ts            | 427 ++++++++++--------
+ 9 files changed, 358 insertions(+), 326 deletions(-)
+
+diff --git a/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacaoModal.tsx b/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacaoModal.tsx
+index 7e99e74..6ea0bdb 100644
+--- a/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacaoModal.tsx
++++ b/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacaoModal.tsx
+@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
+ import { Avaliacao } from "../../types";
+ import { formatDateForInput } from "../../utils";
+ import NewButton from "@/app/components/newButton";
+-import { classifyMileResult, classifySitUps, calculateAge, getMileResultStyle } from "@/lib/body-metrics";
++import { classifyMileResult, classifySitUps, classifyPushUps, calculateAge, getMileResultStyle } from "@/lib/body-metrics";
+ import { Modal } from "@/components/ui/Modal";
+ 
+ // Inline spinner component
+@@ -111,9 +111,10 @@ export const AvaliacaoModal: React.FC<AvaliacaoModalProps> = ({
+                     if (calcResult) setMileResult(calcResult);
+                 }
+ 
+-                // Push-ups legacy calc
+-                if (editingRecord?.pushUps && !currentPushUpsResult) {
+-                    const calcResult = classifySitUps(editingRecord.pushUps, age, gender);
++                // Push-ups: always recalculate from the count using the push-up table
++                // (older records were saved with the sit-up table by mistake)
++                if (editingRecord?.pushUps != null) {
++                    const calcResult = classifyPushUps(editingRecord.pushUps, age, gender);
+                     if (calcResult) setPushUpsResult(calcResult);
+                 }
+ 
+@@ -148,7 +149,7 @@ export const AvaliacaoModal: React.FC<AvaliacaoModalProps> = ({
+ 
+         if (!isNaN(count) && userBirth) {
+             const age = calculateAge(userBirth);
+-            const result = classifySitUps(count, age, gender);
++            const result = classifyPushUps(count, age, gender);
+             setPushUpsResult(result);
+         } else {
+             setPushUpsResult("");
+diff --git a/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacoesTable.tsx b/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacoesTable.tsx
+index a9cd9e5..d83b410 100644
+--- a/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacoesTable.tsx
++++ b/src/app/admin/dashboard/users/[id]/components/avaliacoes/AvaliacoesTable.tsx
+@@ -1,6 +1,6 @@
+ import React, { useMemo } from "react";
+ import { Avaliacao, Pesagem } from "../../types";
+-import { BADGE_STYLES, classifyMileResult, classifySitUps, calculateAge, calculateVO2MaxRockport } from "@/lib/body-metrics";
++import { BADGE_STYLES, classifyMileResult, classifySitUps, classifyPushUps, calculateAge, calculateVO2MaxRockport, normalizeGender } from "@/lib/body-metrics";
+ import { TooltipHeader } from "@/components/ui/TooltipHeader";
+ 
+ const getMileResultStyle = (result: string | null): string => {
+@@ -8,7 +8,7 @@ const getMileResultStyle = (result: string | null): string => {
+     const r = result.toLowerCase();
+     if (r.includes('excelente') || r.includes('bom') || r.includes('apto') || r.includes('fit')) return BADGE_STYLES.GREEN;
+     if (r.includes('médio') || r.includes('medio') || r.includes('regular') || r.includes('atenção') || r.includes('autónomo')) return BADGE_STYLES.YELLOW;
+-    if (r.includes('fraco') || r.includes('not fit') || r.includes('mau') || r.includes('risco') || r.includes('vulnerável')) return BADGE_STYLES.RED;
++    if (r.includes('fraco') || r.includes('abaixo') || r.includes('not fit') || r.includes('mau') || r.includes('risco') || r.includes('vulnerável')) return BADGE_STYLES.RED;
+     return BADGE_STYLES.BLUE;
+ }
+ 
+@@ -86,6 +86,9 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+     gender,
+     userBirth
+ }) => {
++    const genderLabel = normalizeGender(gender) === 'MALE' ? 'Masculino' : normalizeGender(gender) === 'FEMALE' ? 'Feminino' : 'Não definido';
++    const classTooltip = `Classificação calculada pelas tabelas de referência:\nGénero: ${genderLabel}\nIdade: ${calculateAge(userBirth) ?? 'N/A'} anos`;
++
+     // Smart Column Visibility Analysis
+     const columns = useMemo(() => {
+         return {
+@@ -134,7 +137,7 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+                                 <th className={`${thMeasure} hidden md:table-cell min-w-[5rem]`}>
+                                     <TooltipHeader
+                                         label="Class. Flexões"
+-                                        description={`Classificação baseada em:\nGénero: ${gender === 'M' ? 'Masculino' : 'Feminino'}\nIdade: ${calculateAge(userBirth) ?? 'N/A'} anos`}
++                                        description={classTooltip}
+                                         isAuto={true}
+                                     />
+                                 </th>
+@@ -142,13 +145,22 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+                         )}
+ 
+                         {columns.hasSitUps && (
+-                            <th className={`${thMeasure} hidden md:table-cell`}>
+-                                <TooltipHeader
+-                                    label={<span className="flex items-center justify-center gap-1"><i className="fa-duotone fa-dumbbell text-[10px] sm:text-xs" /> Abdominais</span>}
+-                                    description="Número de abdominais realizados."
+-                                    isAuto={false}
+-                                />
+-                            </th>
++                            <>
++                                <th className={`${thMeasure} hidden md:table-cell`}>
++                                    <TooltipHeader
++                                        label={<span className="flex items-center justify-center gap-1"><i className="fa-duotone fa-dumbbell text-[10px] sm:text-xs" /> Abdominais</span>}
++                                        description="Número de abdominais realizados."
++                                        isAuto={false}
++                                    />
++                                </th>
++                                <th className={`${thMeasure} hidden md:table-cell min-w-[5rem]`}>
++                                    <TooltipHeader
++                                        label="Class. Abdominais"
++                                        description={classTooltip}
++                                        isAuto={true}
++                                    />
++                                </th>
++                            </>
+                         )}
+ 
+                         {columns.hasMile && (
+@@ -188,7 +200,11 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+                 <tbody>
+                     {avaliacoes.map((a) => {
+                         // --- Logic Calculation Start ---
++                        // Stored results are only a fallback: whenever the raw value exists the
++                        // classification is recalculated from the reference tables, so it always
++                        // matches the "Referências" tab (older records had stale/wrong results).
+                         let pushRes = a.pushUpsResult;
++                        let sitRes = '';
+ 
+                         let displayVO2: string | null = null;
+                         let displayClass: string | null = null;
+@@ -196,9 +212,14 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+                         if (userBirth) {
+                             const age = calculateAge(userBirth);
+ 
+-                            // 1. Auto-classify Push-ups if needed
+-                            if (!pushRes) {
+-                                pushRes = classifySitUps(a.pushUps as any, age, gender as any);
++                            // 1. Push-ups → push-up table (was wrongly using the sit-up table)
++                            if (a.pushUps !== null && a.pushUps !== undefined) {
++                                pushRes = classifyPushUps(a.pushUps, age, gender ?? undefined) || pushRes;
++                            }
++
++                            // 1b. Sit-ups → sit-up table (column was missing)
++                            if (a.sitUps !== null && a.sitUps !== undefined) {
++                                sitRes = classifySitUps(a.sitUps, age, gender ?? undefined);
+                             }
+ 
+                             // 2. Mile Logic only if mile exists
+@@ -208,11 +229,11 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+                                 const weight = getWeightForDate(a.date, pesagens);
+ 
+                                 // Calculate pure classification explicitly from data
+-                                const calculatedClass = classifyMileResult(mileTime, age, gender as any);
++                                const calculatedClass = classifyMileResult(mileTime, age, gender ?? undefined);
+ 
+                                 // Calculate VO2 Max
+                                 if (mileTime && heartRate && weight && age) {
+-                                    const vo2 = calculateVO2MaxRockport(mileTime, heartRate, weight, age, gender as any);
++                                    const vo2 = calculateVO2MaxRockport(mileTime, heartRate, weight, age, gender ?? undefined);
+                                     if (vo2) {
+                                         displayVO2 = `${vo2} ml/kg/min`;
+                                     }
+@@ -262,9 +283,18 @@ export const AvaliacoesTable: React.FC<AvaliacoesTableProps> = ({
+                                 )}
+ 
+                                 {columns.hasSitUps && (
+-                                    <td className={`${tdMeasure} hidden md:table-cell`}>
+-                                        <span className={BADGE_STYLES.PURPLE}>{a.sitUps ?? "-"}</span>
+-                                    </td>
++                                    <>
++                                        <td className={`${tdMeasure} hidden md:table-cell`}>
++                                            <span className={BADGE_STYLES.PURPLE}>{a.sitUps ?? "-"}</span>
++                                        </td>
++                                        <td className={`${tdMeasure} hidden md:table-cell`}>
++                                            {sitRes ? (
++                                                <span className={getMileResultStyle(sitRes)}>{sitRes}</span>
++                                            ) : (
++                                                <span className="text-gray-400">-</span>
++                                            )}
++                                        </td>
++                                    </>
+                                 )}
+ 
+                                 {columns.hasMile && (
+diff --git a/src/app/admin/dashboard/users/[id]/components/pesagens/PesagemRow.tsx b/src/app/admin/dashboard/users/[id]/components/pesagens/PesagemRow.tsx
+index 46bf02c..ca98bda 100644
+--- a/src/app/admin/dashboard/users/[id]/components/pesagens/PesagemRow.tsx
++++ b/src/app/admin/dashboard/users/[id]/components/pesagens/PesagemRow.tsx
+@@ -28,6 +28,14 @@ export const PesagemRow: React.FC<PesagemRowProps> = ({
+ }) => {
+     const metrics = calculatePesagemMetrics(p, gender, userAge, previousPesagem);
+ 
++    // Classifications are recalculated from the reference tables whenever the raw
++    // value exists; the stored text is only a fallback for imported rows without it.
++    // (Stored values could be stale: they were saved with older, mismatched thresholds.)
++    const bmiClassShown = metrics.bmiClass || (isValidValue(p.resultadoIMC) ? p.resultadoIMC! : '');
++    const fatClassShown = (metrics.fatClass && metrics.fatClass !== 'Verifique o Género')
++        ? metrics.fatClass
++        : (isValidValue(p.resultadoPercentMG) ? p.resultadoPercentMG! : metrics.fatClass);
++
+     return (
+         <tr className="group hover:bg-gray-50/50 transition-colors duration-200 border-t border-solid border-gray-300 first:border-none">
+             <td className="py-3 px-2 whitespace-nowrap font-medium text-gray-700">{new Date(p.date).toLocaleDateString('pt-PT')}</td>
+@@ -88,15 +96,15 @@ export const PesagemRow: React.FC<PesagemRowProps> = ({
+             <td className="py-3 px-2 text-center font-semibold text-gray-900">{p.idMetabolica || '-'}</td>
+             <td className="py-3 px-2 text-center font-semibold text-gray-900">{p.massaOssea || '-'}</td>
+             <td className="py-3 px-2 text-center">
+-                <span className={`${getBmiClassColor(isValidValue(p.resultadoIMC) ? p.resultadoIMC! : metrics.bmiClass)}`}>
+-                    <i className={`fa-duotone ${getBmiIcon(isValidValue(p.resultadoIMC) ? p.resultadoIMC! : metrics.bmiClass)} shrink-0 text-[12px]`}></i>
+-                    <span>{isValidValue(p.resultadoIMC) ? p.resultadoIMC : (metrics.bmiClass || '-')}</span>
++                <span className={`${getBmiClassColor(bmiClassShown)}`}>
++                    <i className={`fa-duotone ${getBmiIcon(bmiClassShown)} shrink-0 text-[12px]`}></i>
++                    <span>{bmiClassShown || '-'}</span>
+                 </span>
+             </td>
+             <td className="py-3 px-2 text-center">
+-                <span className={`${getFatClassColor(isValidValue(p.resultadoPercentMG) ? p.resultadoPercentMG! : metrics.fatClass)}`}>
+-                    <i className={`fa-duotone ${getFatIcon(isValidValue(p.resultadoPercentMG) ? p.resultadoPercentMG! : metrics.fatClass)} shrink-0 text-[12px]`}></i>
+-                    <span>{isValidValue(p.resultadoPercentMG) ? p.resultadoPercentMG : (metrics.fatClass || '-')}</span>
++                <span className={`${getFatClassColor(fatClassShown)}`}>
++                    <i className={`fa-duotone ${getFatIcon(fatClassShown)} shrink-0 text-[12px]`}></i>
++                    <span>{fatClassShown || '-'}</span>
+                 </span>
+             </td>
+             <td className="py-3 px-2 text-center text-xs sm:text-sm">
+diff --git a/src/app/admin/dashboard/users/[id]/components/pesagens/usePesagemForm.ts b/src/app/admin/dashboard/users/[id]/components/pesagens/usePesagemForm.ts
+index f77a1c4..8205c98 100644
+--- a/src/app/admin/dashboard/users/[id]/components/pesagens/usePesagemForm.ts
++++ b/src/app/admin/dashboard/users/[id]/components/pesagens/usePesagemForm.ts
+@@ -33,7 +33,7 @@ export function usePesagemForm({ gender, userBirth, onSave }: UsePesagemFormProp
+     const [manualOverrides, setManualOverrides] = useState<Set<keyof Pesagem>>(new Set());
+ 
+     const handleOpenModal = (record?: Pesagem) => {
+-        const initialData = record || {
++        const initialData = record ? { ...record } : {
+             date: new Date().toISOString(),
+             peso: null,
+             height: null,
+@@ -67,10 +67,9 @@ export function usePesagemForm({ gender, userBirth, onSave }: UsePesagemFormProp
+                 if (record.imc && calculatedBMI && Math.abs(record.imc - calculatedBMI) > 0.1) {
+                     overrides.add('imc');
+                 }
++                // Classification always follows the reference table (not treated as override)
+                 const expectedClass = classifyBMI(calculatedBMI);
+-                if (record.resultadoIMC && record.resultadoIMC !== expectedClass) {
+-                    overrides.add('resultadoIMC');
+-                }
++                if (expectedClass) initialData.resultadoIMC = expectedClass;
+             }
+ 
+             // Check MM override - LBM formula only needs peso and %MG
+@@ -91,10 +90,11 @@ export function usePesagemForm({ gender, userBirth, onSave }: UsePesagemFormProp
+ 
+             // Check Fat Class override
+             if (percentualMG) {
++                // Classification always follows the reference table. Older records may hold a
++                // result saved with outdated thresholds, so refresh it instead of flagging it
++                // as a manual override.
+                 const expectedClass = classifyBodyFat(percentualMG, gender, userAge ?? undefined);
+-                if (record.resultadoPercentMG && record.resultadoPercentMG !== expectedClass) {
+-                    overrides.add('resultadoPercentMG');
+-                }
++                if (expectedClass) initialData.resultadoPercentMG = expectedClass;
+             }
+ 
+             // Check SMI override – compare stored vs calculated (limbs or MM/height)
+diff --git a/src/app/admin/dashboard/users/bulk/components/useBulkState.ts b/src/app/admin/dashboard/users/bulk/components/useBulkState.ts
+index 3c9d276..59abfa2 100644
+--- a/src/app/admin/dashboard/users/bulk/components/useBulkState.ts
++++ b/src/app/admin/dashboard/users/bulk/components/useBulkState.ts
+@@ -9,7 +9,7 @@ import {
+     calculateH2O,
+     calculateAge,
+     classifyMileResult,
+-    classifySitUps
++    classifyPushUps
+ } from "@/lib/body-metrics";
+ 
+ export function useBulkState(type: BulkType, userGender: string, userBirthDate?: Date | string | null) {
+@@ -90,7 +90,7 @@ export function useBulkState(type: BulkType, userGender: string, userBirthDate?:
+             if (field === 'pushUps') {
+                 const count = parseInt(value);
+                 if (!isNaN(count) && userAge && userGender) {
+-                    newRow.pushUpsResult = classifySitUps(count, userAge, userGender);
++                    newRow.pushUpsResult = classifyPushUps(count, userAge, userGender);
+                 } else {
+                     newRow.pushUpsResult = '';
+                 }
+diff --git a/src/lib/api/services/UserService.ts b/src/lib/api/services/UserService.ts
+index 3e8039a..6d83850 100644
+--- a/src/lib/api/services/UserService.ts
++++ b/src/lib/api/services/UserService.ts
+@@ -148,9 +148,10 @@ export class UserService {
+         const mgValue = p.percentualMG ? Number(p.percentualMG) : null;
+         const userAge = userDB.birth ? calculateAge(userDB.birth) : null;
+ 
+-        // Use existing result if available, otherwise auto-classify (age-based thresholds)
+-        const resultadoIMC = p.resultadoIMC || classifyBMI(imcValue);
+-        const resultadoPercentualMG = p.resultadoPercentMG || classifyBodyFat(mgValue, userGender, userAge);
++        // Recalculate from the reference tables when the raw value exists; stored text is a fallback
++        const resultadoIMC = classifyBMI(imcValue) || p.resultadoIMC || '';
++        const calcMG = classifyBodyFat(mgValue, userGender, userAge);
++        const resultadoPercentualMG = (calcMG && calcMG !== 'Verifique o Género' ? calcMG : '') || p.resultadoPercentMG || calcMG;
+ 
+         return {
+           data: p.date ? format(p.date, 'dd/MM/yyyy') : '',
+diff --git a/src/lib/body-metrics/composition.ts b/src/lib/body-metrics/composition.ts
+index a907edd..804d610 100644
+--- a/src/lib/body-metrics/composition.ts
++++ b/src/lib/body-metrics/composition.ts
+@@ -1,6 +1,7 @@
+ import { BodyFatClassification, Gender, AutoCalculatedMetrics, CalculateAllMetricsInput } from "./types";
+ import { BADGE_STYLES } from "./constants";
+ import { calculateBMI, classifyBMI } from "./bmi";
++import { BODY_FAT_THRESHOLDS, ageBandIndex, normalizeGender } from "./references";
+ 
+ /**
+  * Calculate Lean Body Mass (LBM) / Fat-Free Mass (FFM)
+@@ -131,58 +132,20 @@ export function calculateH2OFull(
+ 
+ /**
+  * Body Fat Percentage Classification Thresholds
+- * 
+- * These thresholds are based on established scientific literature and clinical guidelines.
+- * Body fat percentage varies by age and gender due to physiological differences.
+- * 
++ *
++ * The thresholds are NOT defined here: they are read from the reference tables in
++ * src/lib/data/references/{male,female}/massa_gorda.json (see references.ts), which
++ * are the same tables shown to clients in the "Referências" tab.
++ *
+  * Classifications:
+- * - Gordura Vital (Essential Fat): Below athlete minimum - necessary for basic physiological functions
+- * - Excelente (Atleta): Athletic/Excellent range - typical for competitive athletes
+- * - Bom (Saudável): Healthy/Fitness range - optimal for general health
+- * - Médio (Aceitável): Average/Acceptable range - within normal limits
+- * - Risco/Obesidade: Risk/Obesity - associated with increased health risks
+- * 
+- * Essential fat requirements:
+- * - Males: 2-5% (for basic physiological functions)
+- * - Females: 10-13% (includes sex-specific fat for reproductive functions)
+- * 
+- * References:
+- * - American Council on Exercise (ACE). "ACE Body Fat Percentage Norms for Men and Women" (2009)
+- * - Gallagher, D., et al. (2000). "Healthy percentage body fat ranges: an approach for developing 
+- *   guidelines based on body mass index". American Journal of Clinical Nutrition, 72(3), 694-701.
+- * - Jackson, A.S., & Pollock, M.L. (1985). "Practical Assessment of Body Composition". 
+- *   The Physician and Sportsmedicine, 13(5), 76-90.
+- * - Lohman, T.G. (1992). "Advances in Body Composition Assessment". Human Kinetics Publishers.
+- * 
+- * Age bands: 18-29, 30-39, 40-49, 50-59, 60+
++ * - Gordura Vital: below the start of the "excelente" band
++ * - Excelente (Atleta): "excelente" band
++ * - Bom (Saudável): "bom" band
++ * - Médio (Aceitável): "medio" band
++ * - Risco/Obesidade: above the "medio" band ("mau")
++ *
++ * Age bands: 18-29, 30-39, 40-49, 50-59, 60+ (unknown age → 18-29)
+  */
+-type AgeBand = 0 | 1 | 2 | 3 | 4;
+-interface FatBand { atletaMin: number; atletaMax: number; bomMax: number; medioMax: number; }
+-
+-const BODY_FAT_MALE: Record<AgeBand, FatBand> = {
+-    0: { atletaMin: 6, atletaMax: 13, bomMax: 17, medioMax: 24 },   // 18-29: Athlete 6-13%, Fitness 14-17%, Average 18-24%, >24% Risk
+-    1: { atletaMin: 11, atletaMax: 15, bomMax: 19, medioMax: 25 },  // 30-39: Athlete 11-15%, Fitness 16-19%, Average 20-25%, >25% Risk
+-    2: { atletaMin: 13, atletaMax: 17, bomMax: 21, medioMax: 26 },  // 40-49: Athlete 13-17%, Fitness 18-21%, Average 22-26%, >26% Risk
+-    3: { atletaMin: 14, atletaMax: 19, bomMax: 23, medioMax: 27 },  // 50-59: Athlete 14-19%, Fitness 20-23%, Average 24-27%, >27% Risk
+-    4: { atletaMin: 15, atletaMax: 20, bomMax: 24, medioMax: 28 }   // 60+: Athlete 15-20%, Fitness 21-24%, Average 25-28%, >28% Risk
+-};
+-
+-const BODY_FAT_FEMALE: Record<AgeBand, FatBand> = {
+-    0: { atletaMin: 14, atletaMax: 20, bomMax: 24, medioMax: 31 },  // 18-29: Athlete 14-20%, Fitness 21-24%, Average 25-31%, >31% Risk
+-    1: { atletaMin: 15, atletaMax: 21, bomMax: 25, medioMax: 32 },  // 30-39: Athlete 15-21%, Fitness 22-25%, Average 26-32%, >32% Risk
+-    2: { atletaMin: 16, atletaMax: 23, bomMax: 27, medioMax: 33 },  // 40-49: Athlete 16-23%, Fitness 24-27%, Average 28-33%, >33% Risk
+-    3: { atletaMin: 17, atletaMax: 25, bomMax: 29, medioMax: 35 },  // 50-59: Athlete 17-25%, Fitness 26-29%, Average 30-35%, >35% Risk
+-    4: { atletaMin: 18, atletaMax: 26, bomMax: 30, medioMax: 36 }   // 60+: Athlete 18-26%, Fitness 27-30%, Average 31-36%, >36% Risk
+-};
+-
+-function getAgeBand(age: number | null | undefined): AgeBand {
+-    if (age === null || age === undefined || age < 18) return 0;
+-    if (age < 30) return 0;
+-    if (age < 40) return 1;
+-    if (age < 50) return 2;
+-    if (age < 60) return 3;
+-    return 4;
+-}
+ 
+ /**
+  * Classify Body Fat Percentage by gender and age
+@@ -211,23 +174,21 @@ export function classifyBodyFat(
+         return '';
+     }
+ 
+-    const genderLower = gender.toString().toLowerCase();
+-    const isMale = genderLower === 'masculino' || genderLower === 'm' || genderLower === 'male';
+-    const isFemale = genderLower === 'feminino' || genderLower === 'f' || genderLower === 'female';
+-
+-    if (!isMale && !isFemale) {
++    const g = normalizeGender(gender);
++    if (!g) {
+         return 'Verifique o Género';
+     }
+ 
+     // Handle both decimal (0.15) and percentage (15) formats
+     const pct = percentage < 1 ? percentage * 100 : percentage;
+-    const band = getAgeBand(age ?? null);
+-    const thresholds = isMale ? BODY_FAT_MALE[band] : BODY_FAT_FEMALE[band];
+-
+-    if (pct < thresholds.atletaMin) return 'Gordura Vital';
+-    if (pct <= thresholds.atletaMax) return 'Excelente (Atleta)';
+-    if (pct <= thresholds.bomMax) return 'Bom (Saudável)';
+-    if (pct <= thresholds.medioMax) return 'Médio (Aceitável)';
++    const t = BODY_FAT_THRESHOLDS[g][ageBandIndex(age ?? null)];
++
++    // A value belongs to a band until it reaches the first value of the next band
++    // (tables use whole numbers: "Excelente 8–11%", "Bom 12–15%", "Médio 16–24%", "Mau > 24%").
++    if (pct < t.excelenteMin) return 'Gordura Vital';
++    if (pct < t.bomMin) return 'Excelente (Atleta)';
++    if (pct < t.medioMin) return 'Bom (Saudável)';
++    if (pct <= t.medioMax) return 'Médio (Aceitável)';
+     return 'Risco/Obesidade';
+ }
+ 
+diff --git a/src/lib/body-metrics/fitness.ts b/src/lib/body-metrics/fitness.ts
+index 6285a4a..4e78744 100644
+--- a/src/lib/body-metrics/fitness.ts
++++ b/src/lib/body-metrics/fitness.ts
+@@ -1,21 +1,11 @@
+ import { Gender } from "./types";
+-import { MILE_THRESHOLDS, ABDOMINAIS_THRESHOLDS, FLEXOES_THRESHOLDS, SMI_REFERENCES } from "./references";
++import { MILE_THRESHOLDS, ABDOMINAIS_THRESHOLDS, FLEXOES_THRESHOLDS, SMI_REFERENCES, ageBandIndex, normalizeGender } from "./references";
+ import type { CountThresholds } from "./references";
+ import { parseNumber } from "./utils";
+ 
+-/** Map age to array index: 0=18-29, 1=30-39, 2=40-49, 3=50-59, 4=60+ */
+-function ageBandIdx(age: number): number {
+-    if (age < 30) return 0;
+-    if (age < 40) return 1;
+-    if (age < 50) return 2;
+-    if (age < 60) return 3;
+-    return 4;
+-}
+-
+-function isMaleGender(gender: Gender): boolean {
+-    const g = gender.toString().toLowerCase();
+-    return g === 'masculino' || g === 'm' || g === 'male';
+-}
++// All thresholds come from the JSON reference tables (see references.ts).
++// Unknown gender ("Outro", empty) returns no classification instead of silently
++// falling back to the female table, as it did before.
+ 
+ function classifyByCount(count: number, t: CountThresholds, lowLabel: string): string {
+     if (count >= t.excelente) return 'Excelente';
+@@ -34,9 +24,10 @@ export function classifyPushUps(
+     age: number | null | undefined,
+     gender: Gender = 'Masculino'
+ ): string {
+-    if (count == null || !age || age < 10) return '';
+-    const table = isMaleGender(gender) ? FLEXOES_THRESHOLDS.MALE : FLEXOES_THRESHOLDS.FEMALE;
+-    return classifyByCount(count, table[ageBandIdx(age)], 'Mau');
++    if (count == null || !Number.isFinite(count) || !age || age < 10) return '';
++    const g = normalizeGender(gender);
++    if (!g) return '';
++    return classifyByCount(count, FLEXOES_THRESHOLDS[g][ageBandIndex(age)], 'Mau');
+ }
+ 
+ 
+@@ -55,18 +46,21 @@ export function classifyMileResult(
+ ): string {
+     if (!timeStr || !age || age < 10) return '';
+ 
+-    const parts = timeStr.split(':');
++    const g = normalizeGender(gender);
++    if (!g) return '';
++
++    const parts = timeStr.trim().replace(/'/g, ':').replace(/"/g, '').split(':');
+     if (parts.length !== 2) return '';
+     const min = parseInt(parts[0], 10);
+     const sec = parseInt(parts[1], 10);
+     if (isNaN(min) || isNaN(sec)) return '';
+     const totalSec = min * 60 + sec;
+ 
+-    const table = isMaleGender(gender) ? MILE_THRESHOLDS.MALE : MILE_THRESHOLDS.FEMALE;
+-    const t = table[ageBandIdx(age)];
++    const t = MILE_THRESHOLDS[g][ageBandIndex(age)];
+ 
++    // excelente/bomMax hold the first second of the next band (see references.ts)
+     if (totalSec < t.excelente) return 'Excelente';
+-    if (totalSec <= t.bomMax) return 'Bom';
++    if (totalSec < t.bomMax) return 'Bom';
+     if (totalSec <= t.medioMax) return 'Médio';
+     return 'Fraco';
+ }
+@@ -129,7 +123,7 @@ export function calculateVO2MaxRockport(
+     const weightLbs = weightKg * 2.20462;
+ 
+     // Gender factor: 1 for male, 0 for female
+-    const genderFactor = isMaleGender(gender) ? 1 : 0;
++    const genderFactor = normalizeGender(gender) === 'MALE' ? 1 : 0;
+ 
+     // Calculate VO2 Max using Kline et al. (1987) formula
+     const vo2max = 132.853
+@@ -152,9 +146,10 @@ export function classifySitUps(
+     age: number | null | undefined,
+     gender: Gender = 'Masculino'
+ ): string {
+-    if (count == null || !age || age < 10) return '';
+-    const table = isMaleGender(gender) ? ABDOMINAIS_THRESHOLDS.MALE : ABDOMINAIS_THRESHOLDS.FEMALE;
+-    return classifyByCount(count, table[ageBandIdx(age)], 'Abaixo da Média');
++    if (count == null || !Number.isFinite(count) || !age || age < 10) return '';
++    const g = normalizeGender(gender);
++    if (!g) return '';
++    return classifyByCount(count, ABDOMINAIS_THRESHOLDS[g][ageBandIndex(age)], 'Abaixo da Média');
+ }
+ 
+ /**
+@@ -254,8 +249,11 @@ export function classifySMI(
+ ): string {
+     if (smiValue == null || !Number.isFinite(smiValue)) return '';
+ 
+-    const ref = isMaleGender(gender) ? SMI_REFERENCES.MALE : SMI_REFERENCES.FEMALE;
++    const g = normalizeGender(gender);
++    if (!g) return '';
++    const ref = SMI_REFERENCES[g];
+ 
++    // Bands from data/references/{male,female}/smi.json ("> 11.5", "10.76 - 11.5", ...)
+     if (smiValue > ref.excelente.min!) return 'Excelente (Atleta)';
+     if (smiValue >= ref.bom.min!) return 'Bom (Saudável)';
+     if (smiValue >= ref.medio.min!) return 'Médio (Normal)';
+diff --git a/src/lib/body-metrics/references.ts b/src/lib/body-metrics/references.ts
+index a41b60c..0948434 100644
+--- a/src/lib/body-metrics/references.ts
++++ b/src/lib/body-metrics/references.ts
+@@ -1,83 +1,98 @@
+ /**
+- * 1-Mile Walk Test (Rockport Walking Test) Reference Times
+- * 
+- * These reference times are based on normative data for the 1-mile walk test,
+- * which is used to estimate cardiorespiratory fitness (VO2 max).
+- * 
+- * Classifications:
+- * - Excelente: Excellent cardiorespiratory fitness
+- * - Bom: Good/Above average fitness
+- * - Médio: Average fitness
+- * - Fraco: Below average/Poor fitness
+- * 
+- * Times are in mm:ss format. Faster times indicate better cardiorespiratory fitness.
+- * 
+- * References:
+- * - Kline, G.M., et al. (1987). "Estimation of VO2max from a one-mile track walk". 
+- *   Medicine and Science in Sports and Exercise, 19(3), 253-259.
+- * - ACSM (2018). "ACSM's Guidelines for Exercise Testing and Prescription" (10th ed.)
+- * - Rockport Walking Institute normative data
++ * Reference thresholds used to classify every metric.
++ *
++ * SINGLE SOURCE OF TRUTH: the thresholds below are derived at build time from the
++ * JSON tables in `src/lib/data/references/{male,female}/*.json` — the very same
++ * tables shown to clients in the "Referências" tab. Previously these numbers were
++ * hardcoded here and in composition.ts and had drifted away from the JSON tables,
++ * so a result could contradict the table shown next to it (e.g. 17% MG in a man
++ * aged 18-29 was classified "Bom" while the table says "Médio").
++ *
++ * To change a reference value, edit ONLY the JSON file. Do not add numbers here.
++ *
++ * Boundary rule (tables use whole numbers, measurements often have decimals):
++ * a value belongs to a band until it reaches the first value of the next band.
++ * e.g. male 18-29 body fat "Excelente 8–11%", "Bom 12–15%": 11.6% → Excelente, 12% → Bom.
+  */
+-export interface MileThresholds {
+-    /** Excelente: time < this value (seconds) */
+-    excelente: number;
+-    /** Bom: excelente <= time <= bomMax (seconds) */
+-    bomMax: number;
+-    /** Médio: bomMax < time <= medioMax (seconds) */
+-    medioMax: number;
+-    /** Fraco: time > this value (seconds) */
+-    fraco: number;
++
++import maleMassaGorda from "@/lib/data/references/male/massa_gorda.json";
++import femaleMassaGorda from "@/lib/data/references/female/massa_gorda.json";
++import maleFlexoes from "@/lib/data/references/male/flexoes.json";
++import femaleFlexoes from "@/lib/data/references/female/flexoes.json";
++import maleAbdominais from "@/lib/data/references/male/abdominais.json";
++import femaleAbdominais from "@/lib/data/references/female/abdominais.json";
++import maleMilha from "@/lib/data/references/male/teste_milha.json";
++import femaleMilha from "@/lib/data/references/female/teste_milha.json";
++import maleSmi from "@/lib/data/references/male/smi.json";
++import femaleSmi from "@/lib/data/references/female/smi.json";
++
++/** Age bands used by every age-dependent table, in this order. */
++export const AGE_BANDS = ["18-29", "30-39", "40-49", "50-59", "60+"] as const;
++export type AgeBandKey = (typeof AGE_BANDS)[number];
++
++/** Map age to array index: 0=18-29, 1=30-39, 2=40-49, 3=50-59, 4=60+ (unknown/under 18 → 0). */
++export function ageBandIndex(age: number | null | undefined): number {
++    if (age === null || age === undefined || !Number.isFinite(age) || age < 30) return 0;
++    if (age < 40) return 1;
++    if (age < 50) return 2;
++    if (age < 60) return 3;
++    return 4;
+ }
+ 
+-export const MILE_THRESHOLDS: { MALE: MileThresholds[]; FEMALE: MileThresholds[] } = {
+-    MALE: [
+-        // 18-29: Excelente < 7:30, Bom 7:31-8:30, Médio 8:31-9:45, Fraco > 10:30
+-        { excelente: 450, bomMax: 510, medioMax: 585, fraco: 630 },
+-        // 30-39
+-        { excelente: 480, bomMax: 540, medioMax: 620, fraco: 690 },
+-        // 40-49
+-        { excelente: 510, bomMax: 570, medioMax: 650, fraco: 720 },
+-        // 50-59
+-        { excelente: 570, bomMax: 630, medioMax: 730, fraco: 825 },
+-        // 60+
+-        { excelente: 630, bomMax: 690, medioMax: 810, fraco: 900 },
+-    ],
+-    FEMALE: [
+-        // 18-29: Excelente < 9:00, Bom 9:01-10:30, Médio 10:31-12:00, Fraco > 13:30
+-        { excelente: 540, bomMax: 630, medioMax: 720, fraco: 810 },
+-        // 30-39
+-        { excelente: 585, bomMax: 660, medioMax: 765, fraco: 855 },
+-        // 40-49
+-        { excelente: 630, bomMax: 705, medioMax: 810, fraco: 900 },
+-        // 50-59
+-        { excelente: 690, bomMax: 765, medioMax: 900, fraco: 990 },
+-        // 60+
+-        { excelente: 750, bomMax: 840, medioMax: 990, fraco: 1080 },
+-    ]
+-};
++// ---------------------------------------------------------------------------
++// Parsing helpers for the strings used in the JSON tables
++// ---------------------------------------------------------------------------
++
++interface Range {
++    min: number | null;
++    max: number | null;
++    /** true when the bound is strict ("> 11.5", "< 29") */
++    exclusive: boolean;
++}
++
++/** Parse "mm:ss" or a plain number ("11.5", "11,5", "44"). */
++function parseScalar(raw: string): number {
++    const s = raw.trim().replace(",", ".");
++    if (s.includes(":")) {
++        const [m, sec] = s.split(":").map((p) => parseInt(p, 10));
++        return m * 60 + sec;
++    }
++    return parseFloat(s);
++}
+ 
+ /**
+- * Sit-ups Test (1 minute) Reference Values
+- * 
+- * The 1-minute sit-ups test measures abdominal muscular endurance, which is an important
+- * component of core strength and overall fitness. This test is commonly used in fitness
+- * assessments and military/police physical fitness tests.
+- * 
+- * Classifications:
+- * - Excelente: Excellent abdominal endurance
+- * - Bom: Good/Above average endurance
+- * - Médio: Average endurance
+- * - Abaixo da Média: Below average/Poor endurance
+- * 
+- * Test protocol:
+- * - Perform as many proper sit-ups as possible in 1 minute
+- * - Proper form: knees bent, feet flat, hands behind head, elbows touch knees
+- * 
+- * References:
+- * - ACSM (2018). "ACSM's Guidelines for Exercise Testing and Prescription" (10th ed.)
+- * - Canadian Society for Exercise Physiology (CSEP) normative data
+- * - Pollock, M.L., et al. (1998). "ACSM's Health & Fitness Journal"
++ * Parse one table cell. Supported formats:
++ * "8 – 11%", "39-43", "0-19", "7:31 – 8:30", "10.76 - 11.5"  → closed range
++ * "44+", "50+"                                                → min only
++ * "> 24%", "> 10:30", "> 11.5"                                → strict min
++ * "< 35", "< 7:30", "< 8.51"                                  → strict max
+  */
++export function parseRange(cell: string): Range {
++    const s = cell.replace(/%/g, "").replace(/\s+/g, " ").trim();
++    if (s.startsWith(">")) return { min: parseScalar(s.slice(1)), max: null, exclusive: true };
++    if (s.startsWith("<")) return { min: null, max: parseScalar(s.slice(1)), exclusive: true };
++    if (s.endsWith("+")) return { min: parseScalar(s.slice(0, -1)), max: null, exclusive: false };
++    const parts = s.split(/\s*[–—-]\s*/);
++    if (parts.length === 2) {
++        return { min: parseScalar(parts[0]), max: parseScalar(parts[1]), exclusive: false };
++    }
++    const n = parseScalar(s);
++    return { min: n, max: n, exclusive: false };
++}
++
++function req(n: number | null, what: string): number {
++    if (n === null || !Number.isFinite(n)) {
++        throw new Error(`Tabela de referência inválida: ${what}`);
++    }
++    return n;
++}
++
++type AgeTable = Record<string, Record<string, string>>;
++
++// ---------------------------------------------------------------------------
++// Count-based tests (push-ups, sit-ups): higher is better
++// ---------------------------------------------------------------------------
++
+ export interface CountThresholds {
+     /** Excelente: count >= this */
+     excelente: number;
+@@ -87,134 +102,152 @@ export interface CountThresholds {
+     medioMin: number;
+ }
+ 
++function countThresholds(table: AgeTable, name: string): CountThresholds[] {
++    return AGE_BANDS.map((band) => {
++        const row = table[band];
++        return {
++            excelente: req(parseRange(row.excelente).min, `${name} ${band} excelente`),
++            bomMin: req(parseRange(row.bom).min, `${name} ${band} bom`),
++            medioMin: req(parseRange(row.medio).min, `${name} ${band} medio`),
++        };
++    });
++}
++
++/** Push-ups (Flexões 1'). Source: data/references/{male,female}/flexoes.json */
++export const FLEXOES_THRESHOLDS: { MALE: CountThresholds[]; FEMALE: CountThresholds[] } = {
++    MALE: countThresholds(maleFlexoes as AgeTable, "flexoes M"),
++    FEMALE: countThresholds(femaleFlexoes as AgeTable, "flexoes F"),
++};
++
++/** Sit-ups (Abdominais 1'). Source: data/references/{male,female}/abdominais.json */
+ export const ABDOMINAIS_THRESHOLDS: { MALE: CountThresholds[]; FEMALE: CountThresholds[] } = {
+-    MALE: [
+-        // 18-29: Excelente 44+, Bom 39-43, Médio 35-38, Abaixo < 35
+-        { excelente: 44, bomMin: 39, medioMin: 35 },
+-        // 30-39
+-        { excelente: 40, bomMin: 35, medioMin: 30 },
+-        // 40-49
+-        { excelente: 35, bomMin: 27, medioMin: 23 },
+-        // 50-59
+-        { excelente: 28, bomMin: 21, medioMin: 15 },
+-        // 60+
+-        { excelente: 24, bomMin: 18, medioMin: 12 },
+-    ],
+-    FEMALE: [
+-        // 18-29: Excelente 39+, Bom 33-38, Médio 29-32, Abaixo < 29
+-        { excelente: 39, bomMin: 33, medioMin: 29 },
+-        // 30-39
+-        { excelente: 32, bomMin: 25, medioMin: 20 },
+-        // 40-49
+-        { excelente: 27, bomMin: 19, medioMin: 15 },
+-        // 50-59
+-        { excelente: 20, bomMin: 12, medioMin: 8 },
+-        // 60+
+-        { excelente: 14, bomMin: 7, medioMin: 4 },
+-    ]
++    MALE: countThresholds(maleAbdominais as AgeTable, "abdominais M"),
++    FEMALE: countThresholds(femaleAbdominais as AgeTable, "abdominais F"),
+ };
+ 
+-/**
+- * SMI (Skeletal Muscle Index) Reference Values
+- * 
+- * SMI is calculated as: Skeletal Muscle Mass (kg) / Height (m)²
+- * 
+- * These cutoff values are based on research on sarcopenia (age-related muscle loss)
+- * and muscle mass assessment. Lower SMI values are associated with increased risk of
+- * physical disability, falls, and mortality in older adults.
+- * 
+- * Classifications:
+- * - Excelente (Atleta): High muscle mass - typical for athletes and highly trained individuals
+- * - Bom (Saudável): Good/Healthy muscle mass - optimal for general health
+- * - Médio (Normal): Average muscle mass - within normal range
+- * - Baixo (Risco): Low muscle mass - at risk for sarcopenia
+- * - Crítico: Very low muscle mass - sarcopenia present, requires intervention
+- * 
+- * Note: These values are gender-specific but not age-dependent in this implementation.
+- * Some research suggests age-specific cutoffs, but the values below represent
+- * conservative thresholds applicable across adult age ranges.
+- * 
+- * Clinical significance:
+- * - SMI < 8.50 kg/m² (men) or < 6.75 kg/m² (women) indicates Class II sarcopenia (Janssen et al., 2002)
+- * - SMI < 7.0 kg/m² (men) or < 5.4 kg/m² (women) indicates severe sarcopenia (Baumgartner et al., 1998)
+- * 
+- * References:
+- * - Janssen, I., et al. (2002). "Skeletal muscle cutpoints associated with elevated physical disability 
+- *   risk in older men and women". American Journal of Epidemiology, 156(2), 110-121.
+- * - Baumgartner, R.N., et al. (1998). "Epidemiology of sarcopenia among the elderly in New Mexico". 
+- *   American Journal of Epidemiology, 147(8), 755-763.
+- * - Cruz-Jentoft, A.J., et al. (2019). "Sarcopenia: revised European consensus on definition and diagnosis". 
+- *   Age and Ageing, 48(1), 16-31.
+- * - Kim, J., et al. (2012). "Total-body skeletal muscle mass: estimation by a new dual-energy X-ray 
+- *   absorptiometry method". American Journal of Clinical Nutrition, 76(2), 378-383.
+- */
+-export const SMI_REFERENCES = {
+-    MALE: {
+-        excelente: { min: 11.0, max: null },   // > 11.0 kg/m² - Athletic/Excellent
+-        bom: { min: 10.0, max: 11.0 },         // 10.0-11.0 kg/m² - Good/Healthy
+-        medio: { min: 8.5, max: 9.99 },        // 8.5-9.99 kg/m² - Average/Normal
+-        baixo: { min: 7.0, max: 8.49 },        // 7.0-8.49 kg/m² - Low/At Risk
+-        critico: { min: null, max: 7.0 }       // < 7.0 kg/m² - Critical/Sarcopenia
+-    },
+-    FEMALE: {
+-        excelente: { min: 8.5, max: null },    // > 8.5 kg/m² - Athletic/Excellent
+-        bom: { min: 7.5, max: 8.5 },           // 7.5-8.5 kg/m² - Good/Healthy
+-        medio: { min: 6.75, max: 7.49 },       // 6.75-7.49 kg/m² - Average/Normal
+-        baixo: { min: 5.4, max: 6.74 },        // 5.4-6.74 kg/m² - Low/At Risk
+-        critico: { min: null, max: 5.4 }       // < 5.4 kg/m² - Critical/Sarcopenia
+-    }
++// ---------------------------------------------------------------------------
++// 1-mile walk test: lower time is better (values in seconds)
++// ---------------------------------------------------------------------------
++
++export interface MileThresholds {
++    /** Excelente: time < this value (seconds) — start of the "Bom" band */
++    excelente: number;
++    /** Bom: time < this value (seconds) — start of the "Médio" band */
++    bomMax: number;
++    /** Médio: time <= this value (seconds) — end of the "Médio" band */
++    medioMax: number;
++    /** Lower bound printed for "Fraco" in the table (informative only) */
++    fraco: number;
++}
++
++function mileThresholds(table: AgeTable, name: string): MileThresholds[] {
++    return AGE_BANDS.map((band) => {
++        const row = table[band];
++        const bom = parseRange(row.bom);
++        const medio = parseRange(row.medio);
++        return {
++            excelente: req(bom.min, `${name} ${band} bom`),
++            bomMax: req(medio.min, `${name} ${band} medio`),
++            medioMax: req(medio.max, `${name} ${band} medio`),
++            fraco: req(parseRange(row.fraco).min, `${name} ${band} fraco`),
++        };
++    });
++}
++
++/** 1-mile walk test. Source: data/references/{male,female}/teste_milha.json */
++export const MILE_THRESHOLDS: { MALE: MileThresholds[]; FEMALE: MileThresholds[] } = {
++    MALE: mileThresholds(maleMilha as AgeTable, "milha M"),
++    FEMALE: mileThresholds(femaleMilha as AgeTable, "milha F"),
++};
++
++// ---------------------------------------------------------------------------
++// Body fat %: lower is better, with an "essential fat" floor
++// ---------------------------------------------------------------------------
++
++export interface FatThresholds {
++    /** Below this → "Gordura Vital" */
++    excelenteMin: number;
++    /** Below this → "Excelente (Atleta)" (start of "Bom") */
++    bomMin: number;
++    /** Below this → "Bom (Saudável)" (start of "Médio") */
++    medioMin: number;
++    /** Up to and including this → "Médio (Aceitável)"; above → "Risco/Obesidade" */
++    medioMax: number;
++}
++
++function fatThresholds(table: AgeTable, name: string): FatThresholds[] {
++    return AGE_BANDS.map((band) => {
++        const row = table[band];
++        const medio = parseRange(row.medio);
++        return {
++            excelenteMin: req(parseRange(row.excelente).min, `${name} ${band} excelente`),
++            bomMin: req(parseRange(row.bom).min, `${name} ${band} bom`),
++            medioMin: req(medio.min, `${name} ${band} medio`),
++            medioMax: req(medio.max, `${name} ${band} medio`),
++        };
++    });
++}
++
++/** Body fat %. Source: data/references/{male,female}/massa_gorda.json */
++export const BODY_FAT_THRESHOLDS: { MALE: FatThresholds[]; FEMALE: FatThresholds[] } = {
++    MALE: fatThresholds(maleMassaGorda as AgeTable, "massa gorda M"),
++    FEMALE: fatThresholds(femaleMassaGorda as AgeTable, "massa gorda F"),
++};
++
++// ---------------------------------------------------------------------------
++// SMI (kg/m²): higher is better, not age dependent
++// ---------------------------------------------------------------------------
++
++interface SmiBand { min: number | null; max: number | null }
++export interface SmiReference {
++    excelente: SmiBand;
++    bom: SmiBand;
++    medio: SmiBand;
++    baixo: SmiBand;
++    critico: SmiBand;
++}
++
++type SmiTable = Record<string, { percent: string; description: string }>;
++
++function smiReference(table: SmiTable, name: string): SmiReference {
++    const get = (key: string): SmiBand => {
++        const cell = table[key];
++        if (!cell) throw new Error(`Tabela de referência inválida: ${name} sem "${key}"`);
++        const r = parseRange(cell.percent);
++        return { min: r.min, max: r.max };
++    };
++    const ref = {
++        excelente: get("Excelente (Atleta)"),
++        bom: get("Bom (Saudável)"),
++        medio: get("Médio (Normal)"),
++        baixo: get("Baixo (Risco)"),
++        critico: get("Crítico"),
++    };
++    req(ref.excelente.min, `${name} excelente`);
++    req(ref.bom.min, `${name} bom`);
++    req(ref.medio.min, `${name} medio`);
++    req(ref.baixo.min, `${name} baixo`);
++    return ref;
++}
++
++/** SMI. Source: data/references/{male,female}/smi.json */
++export const SMI_REFERENCES: { MALE: SmiReference; FEMALE: SmiReference } = {
++    MALE: smiReference(maleSmi as SmiTable, "smi M"),
++    FEMALE: smiReference(femaleSmi as SmiTable, "smi F"),
+ };
+ 
++// ---------------------------------------------------------------------------
++// Gender helper shared by all classifiers
++// ---------------------------------------------------------------------------
++
+ /**
+- * Push-ups Test (1 minute) Reference Values
+- * 
+- * The 1-minute push-ups test measures upper body muscular endurance, specifically
+- * the chest, shoulders, and triceps. This is a standard fitness assessment used
+- * in many physical fitness evaluations.
+- * 
+- * Classifications:
+- * - Excelente: Excellent upper body endurance
+- * - Bom: Good/Above average endurance
+- * - Médio: Average endurance
+- * - Mau: Below average/Poor endurance
+- * 
+- * Test protocol:
+- * - Perform as many proper push-ups as possible in 1 minute
+- * - Proper form: body straight, chest touches ground, full extension at top
+- * - Males: standard push-ups (on toes)
+- * - Females: can use modified push-ups (on knees) or standard based on fitness level
+- * 
+- * Note: These values assume standard push-ups for males. For females, values may
+- * represent modified push-ups depending on the testing protocol used.
+- * 
+- * References:
+- * - ACSM (2018). "ACSM's Guidelines for Exercise Testing and Prescription" (10th ed.)
+- * - Canadian Society for Exercise Physiology (CSEP) normative data
+- * - Golding, L.A., et al. (1989). "Y's Way to Physical Fitness" (3rd ed.)
++ * Returns "MALE" / "FEMALE" for the values the app stores ("Masculino", "Feminino",
++ * "M", "F", "male", "female", "MALE", "FEMALE"), or null when unknown / "Outro".
+  */
+-export const FLEXOES_THRESHOLDS: { MALE: CountThresholds[]; FEMALE: CountThresholds[] } = {
+-    MALE: [
+-        // 18-29: Excelente 50+, Bom 36-49, Médio 20-35, Mau 0-19
+-        { excelente: 50, bomMin: 36, medioMin: 20 },
+-        // 30-39
+-        { excelente: 45, bomMin: 30, medioMin: 17 },
+-        // 40-49
+-        { excelente: 40, bomMin: 26, medioMin: 14 },
+-        // 50-59
+-        { excelente: 35, bomMin: 21, medioMin: 11 },
+-        // 60+
+-        { excelente: 30, bomMin: 17, medioMin: 8 },
+-    ],
+-    FEMALE: [
+-        // 18-29: Excelente 35+, Bom 25-34, Médio 13-24, Mau 0-12
+-        { excelente: 35, bomMin: 25, medioMin: 13 },
+-        // 30-39
+-        { excelente: 30, bomMin: 21, medioMin: 11 },
+-        // 40-49
+-        { excelente: 25, bomMin: 18, medioMin: 9 },
+-        // 50-59
+-        { excelente: 21, bomMin: 15, medioMin: 7 },
+-        // 60+
+-        { excelente: 19, bomMin: 12, medioMin: 5 },
+-    ]
+-};
++export function normalizeGender(gender: unknown): "MALE" | "FEMALE" | null {
++    if (gender === null || gender === undefined) return null;
++    const g = String(gender).trim().toLowerCase();
++    if (g === "masculino" || g === "m" || g === "male" || g === "homem") return "MALE";
++    if (g === "feminino" || g === "f" || g === "female" || g === "mulher") return "FEMALE";
++    return null;
++}
+-- 
+2.43.0
+

@@ -1,0 +1,1068 @@
+From 7139dcac17f7165f1c39da9c97235200c89a75d1 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?1231113=20Andr=C3=A9=20Silva?= <1231113@isep.ipp.pt>
+Date: Sat, 28 Nov 2026 14:13:06 +0000
+Subject: [PATCH 3/3] =?UTF-8?q?Legal:=20p=C3=A1ginas=20de=20privacidade,?=
+ =?UTF-8?q?=20cookies,=20identifica=C3=A7=C3=A3o,=20condi=C3=A7=C3=B5es=20?=
+ =?UTF-8?q?e=20RAL?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Novas páginas: /privacidade, /cookies, /informacao-legal, /condicoes,
+  /livre-resolucao e /reclamacoes, alimentadas por src/lib/legal/config.ts
+  (fonte única dos dados do prestador).
+- Rodapé com ligações legais, Livro de Reclamações Eletrónico,
+  identificação do prestador e "Chamada para rede móvel nacional".
+- Formulário de contacto: aviso de privacidade antes do envio, aviso
+  para não enviar dados de saúde, campo "Nome" em vez de nome completo.
+- Registo: links corrigidos (/privacy e /terms davam 404, agora há
+  redirecionamentos), texto em português e explicação de porque se pede
+  data de nascimento e género.
+- Inventário de cookies feito a partir do código: só há tecnologias
+  necessárias ou pedidas pelo utilizador, por isso sem banner de
+  consentimento.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0113n5gJ8VUXfyAzgq9fwVjM
+---
+ next.config.ts                                |  10 +
+ src/app/components/Footer.tsx                 |  37 +++-
+ src/app/condicoes/page.tsx                    | 110 +++++++++++
+ src/app/contacto/ContactClient.tsx            |  16 +-
+ src/app/cookies/page.tsx                      |  97 ++++++++++
+ src/app/informacao-legal/page.tsx             |  75 ++++++++
+ src/app/livre-resolucao/page.tsx              |  59 ++++++
+ src/app/privacidade/page.tsx                  | 179 ++++++++++++++++++
+ src/app/reclamacoes/page.tsx                  |  54 ++++++
+ .../components/BirthDateGenderFields.tsx      |   5 +
+ .../RegisterForm/components/TermsCheckbox.tsx |  16 +-
+ src/components/legal/LegalPage.tsx            |  77 ++++++++
+ src/lib/legal/config.ts                       |  88 +++++++++
+ src/lib/utils/routes.ts                       |   7 +
+ 14 files changed, 820 insertions(+), 10 deletions(-)
+ create mode 100644 src/app/condicoes/page.tsx
+ create mode 100644 src/app/cookies/page.tsx
+ create mode 100644 src/app/informacao-legal/page.tsx
+ create mode 100644 src/app/livre-resolucao/page.tsx
+ create mode 100644 src/app/privacidade/page.tsx
+ create mode 100644 src/app/reclamacoes/page.tsx
+ create mode 100644 src/components/legal/LegalPage.tsx
+ create mode 100644 src/lib/legal/config.ts
+
+diff --git a/next.config.ts b/next.config.ts
+index 3368dc7..b10d34f 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -69,6 +69,16 @@ const nextConfig: NextConfig = {
+     return config;
+   },
+ 
++  // Old legal URLs (linked from the registration form) → Portuguese legal pages
++  async redirects() {
++    return [
++      { source: '/privacy', destination: '/privacidade', permanent: true },
++      { source: '/terms', destination: '/condicoes', permanent: true },
++      { source: '/termos', destination: '/condicoes', permanent: true },
++      { source: '/politica-de-privacidade', destination: '/privacidade', permanent: true },
++    ];
++  },
++
+   // Security headers - CSP, HSTS, Permissions-Policy (OWASP). Future: tighten CSP with nonce/hash to remove unsafe-inline.
+   async headers() {
+     const isDev = process.env.NODE_ENV === 'development';
+diff --git a/src/app/components/Footer.tsx b/src/app/components/Footer.tsx
+index 98eb272..3c74350 100644
+--- a/src/app/components/Footer.tsx
++++ b/src/app/components/Footer.tsx
+@@ -3,12 +3,16 @@
+ import { memo } from "react";
+ import Link from "next/link";
+ import SocialIcons from "./SocialIcons";
++import { LEGAL, LEGAL_LINKS, campo, titularComNif } from "@/lib/legal/config";
+ 
+ const Footer = memo(function Footer() {
++  const identificacao = titularComNif();
++  const morada = campo(LEGAL.morada);
++
+   return (
+     <footer className="bg-primary">
+       <div className="ui-container py-5">
+-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
++        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+           <div className="md:col-span-1">
+             <h3 className="text-white font-semibold mb-3">Fábio Lé</h3>
+             <p className="text-white/70 text-sm">Personal training presencial e online. Resultados reais, plano personalizado.</p>
+@@ -38,16 +42,45 @@ const Footer = memo(function Footer() {
+               </li>
+             </ul>
+           </div>
++          <div className="md:col-span-1">
++            <h4 className="text-white font-semibold mb-3">Informação legal</h4>
++            <ul className="list-none space-y-2">
++              {LEGAL_LINKS.map((l) => (
++                <li key={l.href}>
++                  <Link className="text-white/70 no-underline hover:text-secondary transition-colors text-sm" href={l.href}>
++                    {l.label}
++                  </Link>
++                </li>
++              ))}
++            </ul>
++          </div>
+           <div className="md:col-span-1">
+             <h4 className="text-white font-semibold mb-3">Redes sociais</h4>
+             <div className="flex gap-3">
+               <SocialIcons className="text-white/70" iconSize="w-6 h-6" />
+             </div>
++            <a
++              href={LEGAL.livroReclamacoesUrl}
++              target="_blank"
++              rel="noopener noreferrer"
++              className="mt-5 inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-bold text-gray-900 no-underline hover:opacity-90 transition-opacity"
++            >
++              <i className="fa-duotone fa-book-open text-primary" aria-hidden="true"></i>
++              Livro de Reclamações
++            </a>
+           </div>
+         </div>
+       </div>
+       <div className="border-t border-primary/50">
+-        <div className="ui-container py-3 text-center">
++        <div className="ui-container py-3 text-center space-y-1">
++          <p className="text-white/70 text-xs m-0">
++            {identificacao && <>{identificacao} · </>}
++            {morada && <>{morada} · </>}
++            <a className="text-white/70 hover:text-secondary" href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>
++            {" · "}
++            <a className="text-white/70 hover:text-secondary" href={LEGAL.telefoneHref}>{LEGAL.telefone}</a>
++            {" "}({LEGAL.notaChamada.toLowerCase()})
++          </p>
+           <small className="text-white/70">© 2026 Fábio Lé. Todos os direitos reservados.</small>
+         </div>
+       </div>
+diff --git a/src/app/condicoes/page.tsx b/src/app/condicoes/page.tsx
+new file mode 100644
+index 0000000..e1f01a7
+--- /dev/null
++++ b/src/app/condicoes/page.tsx
+@@ -0,0 +1,110 @@
++import Link from "next/link";
++import LegalPage from "@/components/legal/LegalPage";
++import { LEGAL, campo, responsavel } from "@/lib/legal/config";
++
++export const metadata = {
++    title: "Condições dos Serviços",
++    description: "Condições de prestação dos serviços de personal training de Fábio Lé.",
++};
++
++export default function CondicoesPage() {
++    const nif = campo(LEGAL.nif);
++    const morada = campo(LEGAL.morada);
++    const iva = campo(LEGAL.regimeIva);
++
++    return (
++        <LegalPage title="Condições dos Serviços" path="/condicoes">
++            <h2>Prestador e âmbito</h2>
++            <p>
++                Os serviços são prestados por {responsavel()}
++                {nif && <>, NIF {nif}</>}
++                {morada && <>, com morada em {morada}</>}, sob a marca {LEGAL.marca}. Contactos:{" "}
++                <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> e <a href={LEGAL.telefoneHref}>{LEGAL.telefone}</a>{" "}
++                ({LEGAL.notaChamada.toLowerCase()}).
++            </p>
++            <p>
++                Estas condições aplicam-se às contratações com consumidores. As propostas a empresas, incluindo os serviços Movequi,
++                têm condições próprias.
++            </p>
++
++            <h2>Serviços e confirmação</h2>
++            <p>
++                Os serviços incluem treino presencial, sessões online e acompanhamento com plano de treino e área de cliente. Antes da
++                aceitação, cada proposta identifica a modalidade, o número e a duração das sessões, a frequência, o local ou a
++                plataforma, a forma de acompanhamento, os requisitos técnicos (quando existam) e a data de início.
++            </p>
++            <p>
++                O pedido de informação é gratuito e não constitui encomenda. A contratação fica concluída quando aceita a proposta e a
++                aceitação é confirmada por escrito (por exemplo, por email ou mensagem). Recebe a proposta, estas condições e a
++                confirmação num suporte que pode guardar. Alterações posteriores a estas condições não modificam contratos já celebrados.
++            </p>
++
++            <h2>Preço e pagamento</h2>
++            <p>
++                Antes da aceitação é comunicado o preço total, incluindo impostos e quaisquer encargos. {iva ? <>{iva} </> : null}
++                Os valores apresentados na página Serviços são indicativos e são confirmados na proposta. Se houver preço mensal, são
++                indicados o período de faturação, a duração do contrato e eventuais obrigações mínimas.
++            </p>
++            <p>
++                Os meios e o momento do pagamento são indicados na proposta. É emitido o documento fiscal aplicável. Não são cobrados
++                serviços ou encargos adicionais sem o seu acordo prévio.
++            </p>
++
++            <h2>Marcações, reagendamentos e cancelamentos</h2>
++            <p>
++                As sessões são marcadas por acordo, pelos contactos indicados acima, e confirmadas por escrito. O local de treino e os
++                custos de acesso ou deslocação, se existirem, são informados antes da aceitação.
++            </p>
++            <p>
++                As regras de reagendamento, faltas e cancelamento (prazo de aviso e consequências) são indicadas na proposta antes da
++                aceitação e são proporcionais. Se uma sessão for cancelada pelo prestador, é reagendada sem custos ou, se não for
++                possível, o valor correspondente é devolvido. Impedimentos por doença, contraindicação clínica ou força maior são
++                tratados caso a caso, com reagendamento sempre que possível.
++            </p>
++            <p>
++                Estas regras não afastam o direito de livre resolução, o reembolso de serviços não prestados nem outros direitos
++                previstos na lei. A validade de um pacote de sessões, se existir, é comunicada antes da compra.
++            </p>
++
++            <h2>Duração e cessação</h2>
++            <p>
++                A duração do serviço e a existência ou não de renovação automática são indicadas na proposta. Não existe fidelização
++                nem penalização por cessação que não tenha sido claramente comunicada e aceite antes da contratação.
++            </p>
++
++            <h2>Segurança e âmbito profissional</h2>
++            <p>
++                O cliente deve comunicar as informações necessárias para que o treino seja adaptado com segurança. A avaliação física
++                não substitui a avaliação por profissionais de saúde; quando se justifique, pode ser pedida avaliação clínica antes de
++                determinados exercícios. Os resultados dependem, entre outros fatores, da assiduidade e de circunstâncias individuais.
++                Esta disposição não exclui os deveres profissionais nem as responsabilidades previstas na lei.
++            </p>
++
++            <h2>Livre resolução na contratação à distância</h2>
++            <p>
++                Nos contratos celebrados à distância (por exemplo, por email ou mensagem, sem presença simultânea), o consumidor pode,
++                em regra, resolver o contrato no prazo de 14 dias após a sua celebração, sem indicar motivo. Se pedir expressamente que
++                o serviço comece nesse prazo e depois resolver o contrato, pode ser devido o valor proporcional ao serviço já prestado.
++                Toda a informação e um modelo facultativo estão na página <Link href="/livre-resolucao">Livre Resolução</Link>.
++            </p>
++
++            <h2>Dados pessoais e reclamações</h2>
++            <p>
++                O tratamento de dados pessoais é explicado na <Link href="/privacidade">Política de Privacidade</Link>. Autorizações
++                para dados de saúde, uso de imagem ou comunicações promocionais são pedidas separadamente da aceitação do contrato.
++            </p>
++            <p>
++                Pode contactar-nos por <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>, usar o{" "}
++                <a href={LEGAL.livroReclamacoesUrl} target="_blank" rel="noopener noreferrer">Livro de Reclamações Eletrónico</a> ou
++                recorrer às entidades de resolução alternativa de litígios indicadas em{" "}
++                <Link href="/reclamacoes">Reclamações e RAL</Link>.
++            </p>
++
++            <h2>Lei aplicável</h2>
++            <p>
++                Aplica-se a lei portuguesa, sem prejuízo das normas imperativas que protejam o consumidor. Não é estabelecido foro
++                exclusivo que limite os direitos do consumidor.
++            </p>
++        </LegalPage>
++    );
++}
+diff --git a/src/app/contacto/ContactClient.tsx b/src/app/contacto/ContactClient.tsx
+index 5af845a..cc93e5e 100644
+--- a/src/app/contacto/ContactClient.tsx
++++ b/src/app/contacto/ContactClient.tsx
+@@ -2,7 +2,9 @@
+ import { useState, useEffect, Suspense } from "react";
+ import { useSearchParams } from "next/navigation";
+ import Image from "next/image";
++import Link from "next/link";
+ import NewButton from "@/app/components/newButton";
++import { LEGAL } from "@/lib/legal/config";
+ 
+ function ContactoPageInner() {
+     const [selectedService, setSelectedService] = useState<string>("");
+@@ -132,14 +134,14 @@ function ContactoPageInner() {
+                                     className="space-y-5"
+                                 >
+                                     <div>
+-                                        <label htmlFor="name" className="block text-xs font-bold text-gray-700 mb-1.5 uppercase tracking-wide font-montserrat">Nome Completo *</label>
++                                        <label htmlFor="name" className="block text-xs font-bold text-gray-700 mb-1.5 uppercase tracking-wide font-montserrat">Nome *</label>
+                                         <input
+                                             id="name"
+                                             name="name"
+                                             type="text"
+                                             required
+                                             className="w-full rounded-xl bg-gray-50 border border-gray-200 px-4 py-3 text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all duration-300 font-medium"
+-                                            placeholder="O teu nome completo"
++                                            placeholder="O teu nome"
+                                         />
+                                     </div>
+ 
+@@ -185,6 +187,14 @@ function ContactoPageInner() {
+                                     <input type="hidden" name="_next" value="https://www.fabiole.com/contacto" />
+                                     <input type="hidden" name="_captcha" value="false" />
+ 
++                                    <p className="text-xs leading-relaxed text-gray-500 bg-gray-50 border border-gray-100 rounded-xl p-3">
++                                        Os dados deste formulário são usados apenas para responder ao teu pedido e, se o pedires,
++                                        preparar uma proposta. A mensagem é encaminhada pelo serviço FormSubmit para{" "}
++                                        {LEGAL.email}. <strong>Não envies dados de saúde</strong>, diagnósticos ou relatórios
++                                        médicos por aqui. Sabe mais na{" "}
++                                        <Link href="/privacidade" className="text-primary underline underline-offset-2">Política de Privacidade</Link>.
++                                    </p>
++
+                                     <div className="flex justify-center pt-2">
+                                         <NewButton
+                                             type="submit"
+@@ -218,6 +228,7 @@ function ContactoPageInner() {
+                                             <div>
+                                                 <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-0.5">Telemóvel</p>
+                                                 <p className="text-gray-800 font-bold text-lg">+351 964 553 301</p>
++                                                <p className="text-[11px] text-gray-500">{LEGAL.notaChamada}</p>
+                                             </div>
+                                         </a>
+ 
+@@ -323,6 +334,7 @@ function ContactoPageInner() {
+                     >
+                         Ligar Agora
+                     </a>
++                    <p className="mt-2 text-xs text-white/70">{LEGAL.notaChamada}</p>
+                 </div>
+             </section>
+         </main>
+diff --git a/src/app/cookies/page.tsx b/src/app/cookies/page.tsx
+new file mode 100644
+index 0000000..564f3a7
+--- /dev/null
++++ b/src/app/cookies/page.tsx
+@@ -0,0 +1,97 @@
++import Link from "next/link";
++import LegalPage from "@/components/legal/LegalPage";
++import { LEGAL, responsavel } from "@/lib/legal/config";
++
++export const metadata = {
++    title: "Política de Cookies",
++    description: "Cookies e tecnologias semelhantes utilizadas em www.fabiole.com.",
++};
++
++const INVENTARIO = [
++    { nome: "auth_session", tipo: "Cookie próprio (HttpOnly)", finalidade: "Mantém a sessão iniciada na área de cliente.", categoria: "Estritamente necessário", duracao: "7 dias (30 dias com «Lembrar-me»); apagado ao terminar sessão" },
++    { nome: "has_session", tipo: "Cookie próprio", finalidade: "Indica ao site que existe uma sessão iniciada, para mostrar o menu correto.", categoria: "Estritamente necessário", duracao: "Igual à sessão" },
++    { nome: "csrf-token", tipo: "Cookie próprio", finalidade: "Protege os formulários da área de cliente contra pedidos forjados.", categoria: "Estritamente necessário (segurança)", duracao: "24 horas" },
++    { nome: "sidebar:collapsed", tipo: "Cookie próprio", finalidade: "Lembra se escolheu recolher o menu lateral da área de cliente.", categoria: "Funcionalidade pedida pelo utilizador", duracao: "12 meses" },
++    { nome: "theme", tipo: "Armazenamento local", finalidade: "Lembra o tema (claro/escuro) que escolheu.", categoria: "Funcionalidade pedida pelo utilizador", duracao: "Até o apagar no navegador" },
++    { nome: "lastRefreshTime", tipo: "Armazenamento local", finalidade: "Evita atualizações repetidas dos dados da área de cliente em poucos segundos.", categoria: "Estritamente necessário", duracao: "Até o apagar no navegador" },
++    { nome: "contact_selection", tipo: "Armazenamento de sessão", finalidade: "Passa o serviço que escolheu na página Serviços para o formulário de contacto.", categoria: "Funcionalidade pedida pelo utilizador", duracao: "Até fechar o separador" },
++    { nome: "fabiole_dont_ask_delete", tipo: "Armazenamento local", finalidade: "Apenas na área de administração: lembra a opção «não voltar a perguntar» ao eliminar registos.", categoria: "Funcionalidade pedida pelo utilizador", duracao: "Até o apagar no navegador" },
++];
++
++export default function CookiesPage() {
++    return (
++        <LegalPage title="Política de Cookies" path="/cookies">
++            <h2>O que são estas tecnologias</h2>
++            <p>
++                Os cookies são pequenos ficheiros guardados pelo navegador. O armazenamento local e o armazenamento de sessão do
++                navegador também permitem guardar informação no dispositivo. Esta página identifica as tecnologias efetivamente
++                usadas em {LEGAL.site}, para que servem e durante quanto tempo ficam guardadas. Responsável: {responsavel()} —{" "}
++                <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>.
++            </p>
++
++            <h2>Configuração do site</h2>
++            <p>
++                Este site <strong>não utiliza cookies ou ferramentas de análise de audiência, publicidade, redes sociais ou
++                rastreio</strong>. Usa apenas tecnologias estritamente necessárias ao funcionamento e à segurança do serviço, ou que
++                guardam uma escolha feita por si (como o tema ou o menu recolhido). Por isso, não é pedido consentimento nem
++                apresentado um aviso de cookies: não existem tecnologias opcionais para aceitar ou recusar.
++            </p>
++            <p>
++                As fontes de letra e os ícones são servidos pelo próprio site, sem pedidos a serviços de terceiros.
++            </p>
++
++            <h2>Inventário</h2>
++            <div className="overflow-x-auto">
++                <table>
++                    <thead>
++                        <tr>
++                            <th>Nome</th>
++                            <th>Tipo</th>
++                            <th>Finalidade</th>
++                            <th>Categoria</th>
++                            <th>Duração</th>
++                        </tr>
++                    </thead>
++                    <tbody>
++                        {INVENTARIO.map((c) => (
++                            <tr key={c.nome}>
++                                <td><code>{c.nome}</code></td>
++                                <td>{c.tipo}</td>
++                                <td>{c.finalidade}</td>
++                                <td>{c.categoria}</td>
++                                <td>{c.duracao}</td>
++                            </tr>
++                        ))}
++                    </tbody>
++                </table>
++            </div>
++            <p>
++                Os cookies de sessão só são criados quando inicia sessão. O cookie de segurança csrf-token é criado quando abre os
++                formulários de entrada ou registo na área de cliente.
++            </p>
++
++            <h2>Serviços de terceiros</h2>
++            <p>
++                Ao enviar o formulário de contacto, o navegador é encaminhado para o serviço FormSubmit, que trata a mensagem e pode
++                usar tecnologias próprias nesse processo. As ligações para Instagram, Facebook, YouTube e WhatsApp abrem os serviços
++                dessas entidades, sujeitos às respetivas políticas. Não existem vídeos, mapas ou publicações de redes sociais
++                incorporados nas páginas.
++            </p>
++
++            <h2>Como controlar</h2>
++            <p>
++                Pode apagar cookies e dados de sites nas definições do navegador. Se bloquear as tecnologias necessárias, funções como
++                iniciar sessão na área de cliente deixam de funcionar.
++            </p>
++            <p>
++                Se no futuro forem usadas tecnologias opcionais (por exemplo, estatísticas de visitas), só serão ativadas depois da
++                sua autorização, com a possibilidade de recusar ou alterar a escolha a qualquer momento, e esta página será atualizada.
++            </p>
++
++            <h2>Mais informação</h2>
++            <p>
++                Para saber como são tratados os dados pessoais, consulte a <Link href="/privacidade">Política de Privacidade</Link>.
++            </p>
++        </LegalPage>
++    );
++}
+diff --git a/src/app/informacao-legal/page.tsx b/src/app/informacao-legal/page.tsx
+new file mode 100644
+index 0000000..92965e4
+--- /dev/null
++++ b/src/app/informacao-legal/page.tsx
+@@ -0,0 +1,75 @@
++import Link from "next/link";
++import LegalPage from "@/components/legal/LegalPage";
++import { LEGAL, campo } from "@/lib/legal/config";
++
++export const metadata = {
++    title: "Identificação do Prestador",
++    description: "Identificação do prestador de serviços e condições de utilização do site www.fabiole.com.",
++};
++
++export default function InformacaoLegalPage() {
++    const linhas: [string, string][] = [
++        ["Marca", LEGAL.marca],
++        ["Nome legal", campo(LEGAL.titular)],
++        ["Forma jurídica", campo(LEGAL.formaJuridica)],
++        ["NIF", campo(LEGAL.nif)],
++        ["Morada", campo(LEGAL.morada)],
++        ["Título profissional", campo(LEGAL.tituloProfissional)],
++    ];
++
++    return (
++        <LegalPage title="Identificação do Prestador" path="/informacao-legal">
++            <h2>Quem presta o serviço</h2>
++            <ul>
++                {linhas.filter(([, v]) => v).map(([k, v]) => (
++                    <li key={k}><strong>{k}:</strong> {v}</li>
++                ))}
++                <li><strong>Email:</strong> <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a></li>
++                <li>
++                    <strong>Telefone:</strong> <a href={LEGAL.telefoneHref}>{LEGAL.telefone}</a>{" "}
++                    <small>({LEGAL.notaChamada})</small>
++                </li>
++                <li><strong>Site:</strong> {LEGAL.site}</li>
++            </ul>
++            <p>
++                Os locais de treino indicados na página de contacto são os espaços onde decorrem as sessões presenciais.
++                A atividade de treinador de exercício físico está sujeita à Lei n.º 39/2012, de 28 de agosto.
++            </p>
++
++            <h2>Informação e contratação</h2>
++            <p>
++                O site apresenta os serviços de treino e acompanhamento e disponibiliza meios de contacto. Um pedido de informação
++                não confirma uma marcação nem cria qualquer obrigação de pagamento. Antes de qualquer contratação são comunicados o
++                serviço concreto, o preço total e as <Link href="/condicoes">condições aplicáveis</Link>, incluindo a informação sobre{" "}
++                <Link href="/livre-resolucao">livre resolução</Link>.
++            </p>
++            <p>
++                Os serviços Movequi (ginástica laboral para empresas) são contratados por empresas e têm proposta e condições próprias.
++            </p>
++
++            <h2>Conteúdos</h2>
++            <p>
++                Os textos, imagens e elementos da marca só podem ser usados nos limites permitidos por lei ou com autorização do
++                titular dos direitos.
++            </p>
++            <p>
++                Os conteúdos sobre exercício físico têm finalidade informativa. A sua aplicação a uma pessoa concreta depende de uma
++                avaliação adequada e não substitui diagnóstico ou tratamento por profissional de saúde. Os resultados dependem de
++                circunstâncias individuais e não são garantidos por fotografias ou testemunhos.
++            </p>
++
++            <h2>Utilização responsável</h2>
++            <p>
++                Não é permitido usar o site para acessos não autorizados, envio de conteúdo ilícito ou interferência com o seu
++                funcionamento. As ligações externas encaminham para serviços de outras entidades.
++            </p>
++
++            <h2>Direitos do consumidor</h2>
++            <p>
++                Nada nesta página limita direitos que a lei atribui aos consumidores. Os meios de reclamação e de resolução
++                alternativa de litígios constam da página <Link href="/reclamacoes">Reclamações e Resolução de Litígios</Link>.
++                O tratamento de dados pessoais é explicado na <Link href="/privacidade">Política de Privacidade</Link>.
++            </p>
++        </LegalPage>
++    );
++}
+diff --git a/src/app/livre-resolucao/page.tsx b/src/app/livre-resolucao/page.tsx
+new file mode 100644
+index 0000000..85bdfef
+--- /dev/null
++++ b/src/app/livre-resolucao/page.tsx
+@@ -0,0 +1,59 @@
++import LegalPage from "@/components/legal/LegalPage";
++import { LEGAL, campo, responsavel } from "@/lib/legal/config";
++
++export const metadata = {
++    title: "Livre Resolução",
++    description: "Direito de livre resolução nos contratos de serviços celebrados à distância e modelo de comunicação.",
++};
++
++export default function LivreResolucaoPage() {
++    const morada = campo(LEGAL.morada);
++
++    return (
++        <LegalPage title="Livre Resolução" path="/livre-resolucao">
++            <h2>Direito de livre resolução</h2>
++            <p>
++                Esta informação aplica-se aos contratos de serviços celebrados à distância com consumidores, abrangidos pelo
++                Decreto-Lei n.º 24/2014, de 14 de fevereiro, sem prejuízo das exceções legais comunicadas antes da contratação.
++            </p>
++            <p>
++                Pode resolver o contrato sem indicar motivo no prazo de <strong>14 dias de calendário</strong> a contar da data da sua
++                celebração. Para cumprir o prazo, basta enviar a comunicação antes de este terminar.
++            </p>
++            <p>
++                Comunique a sua decisão de forma inequívoca a {responsavel()}, por email para{" "}
++                <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>
++                {morada && <> ou por carta para {morada}</>}. Pode usar o modelo abaixo, mas não é obrigatório.
++            </p>
++
++            <h2>Efeitos e reembolso</h2>
++            <p>
++                Os pagamentos recebidos são reembolsados sem demora injustificada e, no máximo, no prazo de 14 dias a contar da receção
++                da sua decisão, pelo mesmo meio de pagamento, salvo acordo expresso em sentido diferente sem custos para si.
++            </p>
++            <p>
++                Se tiver pedido expressamente que o serviço começasse durante o prazo de livre resolução, pagará o montante
++                proporcional ao serviço efetivamente prestado até à comunicação da resolução.
++            </p>
++            <p>
++                O direito de livre resolução só se perde pela prestação integral do serviço quando esta tiver começado com o seu
++                consentimento prévio e expresso e o reconhecimento de que perde esse direito depois de o serviço estar totalmente
++                prestado. A personalização do plano ou a marcação de uma primeira sessão não afastam, por si só, este direito.
++            </p>
++
++            <h2>Modelo facultativo de comunicação</h2>
++            <div className="rounded-xl border border-gray-200 bg-gray-50 p-5 font-mono text-sm leading-7 whitespace-pre-line">
++                {`Para: ${responsavel()}${morada ? `\nMorada: ${morada}` : ""}
++Email: ${LEGAL.email}
++
++Comunico que pretendo resolver o contrato relativo ao seguinte serviço: ______________________
++Data da contratação: ______________________
++Nome do consumidor: ______________________
++Morada do consumidor: ______________________
++Email para resposta: ______________________
++Data: ______________________
++Assinatura (apenas se enviado em papel): ______________________`}
++            </div>
++        </LegalPage>
++    );
++}
+diff --git a/src/app/privacidade/page.tsx b/src/app/privacidade/page.tsx
+new file mode 100644
+index 0000000..f2b1268
+--- /dev/null
++++ b/src/app/privacidade/page.tsx
+@@ -0,0 +1,179 @@
++import Link from "next/link";
++import LegalPage from "@/components/legal/LegalPage";
++import { LEGAL, campo, responsavel } from "@/lib/legal/config";
++
++export const metadata = {
++    title: "Política de Privacidade",
++    description: "Como são tratados os dados pessoais no site e na área de cliente de Fábio Lé Personal Trainer.",
++};
++
++export default function PrivacidadePage() {
++    const morada = campo(LEGAL.morada);
++    const nif = campo(LEGAL.nif);
++
++    return (
++        <LegalPage title="Política de Privacidade" path="/privacidade">
++            <h2>Responsável pelo tratamento</h2>
++            <p>
++                O responsável pelo tratamento dos dados pessoais associados a {LEGAL.site} e à respetiva área de cliente é{" "}
++                <strong>{responsavel()}</strong>
++                {nif && <>, NIF {nif}</>}, que exerce a atividade com a marca {LEGAL.marca}
++                {morada && <>, com morada em {morada}</>}.
++            </p>
++            <p>
++                Para assuntos de privacidade ou para exercer os seus direitos, contacte{" "}
++                <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a> ou{" "}
++                <a href={LEGAL.telefoneHref}>{LEGAL.telefone}</a> ({LEGAL.notaChamada.toLowerCase()}).
++            </p>
++
++            <h2>Que dados tratamos e para quê</h2>
++
++            <h3>Formulário de contacto</h3>
++            <p>
++                Quando envia uma mensagem pelo formulário são tratados o nome, o email, a mensagem e, se os tiver escolhido na
++                página de serviços, o serviço, a frequência e a duração pretendidos. Usamos estes dados para responder e, se o pedir,
++                preparar uma proposta. O fundamento é a realização de diligências pré-contratuais a seu pedido (art. 6.º, n.º 1, al. b) do RGPD)
++                ou, nos restantes contactos, o interesse legítimo em responder a quem nos contacta (al. f)).
++            </p>
++            <p>
++                Não envie pelo formulário informação de saúde, diagnósticos, relatórios médicos ou medicação.
++            </p>
++
++            <h3>Área de cliente</h3>
++            <p>
++                Para criar e gerir a conta tratamos nome, apelido, email, palavra-passe (guardada apenas em formato cifrado, sem
++                possibilidade de leitura), data de nascimento e género e, se os indicar, telefone e fotografia de perfil.
++                A data de nascimento e o género são necessários porque as tabelas de referência usadas para classificar as
++                avaliações físicas são diferentes por idade e por género. O fundamento é a execução do contrato de acompanhamento
++                ou as diligências pré-contratuais pedidas pelo titular. Não é necessário criar conta para nos contactar.
++            </p>
++            <p>
++                Na área de cliente são também registados os dados de gestão do acompanhamento (treinos contratados e agendados,
++                créditos e pagamentos), com fundamento na execução do contrato e no cumprimento de obrigações legais, nomeadamente fiscais.
++            </p>
++
++            <h3>Avaliação física e composição corporal</h3>
++            <p>
++                No acompanhamento podem ser registados peso, altura, percentagem de massa gorda, massa muscular, água corporal,
++                gordura visceral, idade metabólica, massa óssea, medidas e perímetros corporais, resultados de testes físicos
++                (flexões, abdominais, teste da milha e frequência cardíaca) e notas e objetivos do treino. Estes dados servem para
++                adaptar o treino e acompanhar a evolução, e podem ser consultados pelo próprio cliente na área de cliente.
++            </p>
++            <p>
++                Na medida em que estes elementos revelem informação sobre a saúde, só são tratados com o seu consentimento explícito
++                (art. 9.º, n.º 2, al. a) do RGPD), recolhido de forma separada antes da primeira avaliação, em que são explicados os
++                dados pedidos, quem lhes acede e durante quanto tempo são conservados. Pode retirar esse consentimento a qualquer
++                momento, sem afetar o tratamento já realizado; a retirada pode impedir apenas a parte do acompanhamento que depende
++                desses dados. Estes dados nunca são usados para publicidade.
++            </p>
++
++            <h3>Segurança e funcionamento do site</h3>
++            <p>
++                Para manter o site disponível e protegido, são tratados o endereço IP, a data e hora dos pedidos e dados técnicos do
++                navegador. Para impedir tentativas abusivas de acesso à conta, o email e o endereço IP usados numa tentativa de
++                início de sessão são guardados temporariamente (no máximo 24 horas). Enquanto tiver sessão iniciada, são também
++                guardados o endereço IP e o tipo de navegador dessa sessão (no máximo 7 dias), para gerir as sessões ativas. O fundamento é o interesse legítimo na segurança
++                do serviço. As tecnologias guardadas no seu dispositivo estão descritas na <Link href="/cookies">Política de Cookies</Link>.
++            </p>
++
++            <h3>Comunicações</h3>
++            <p>
++                Os emails enviados pela área de cliente (códigos de verificação, alteração de email ou palavra-passe, avisos sobre a
++                conta) são necessários ao funcionamento do serviço. Não enviamos newsletters nem publicidade; se essa possibilidade
++                vier a existir, será sempre facultativa e separada do contacto ou da contratação.
++            </p>
++
++            <h3>Imagens e testemunhos</h3>
++            <p>
++                A divulgação de fotografias, vídeos, testemunhos ou resultados de clientes identificáveis depende de autorização
++                específica e separada, que pode ser retirada a qualquer momento. Contratar o treino não implica essa autorização.
++            </p>
++
++            <h2>Quem pode aceder aos dados</h2>
++            <p>
++                Os dados são acedidos pelo responsável e, apenas na medida necessária às respetivas funções, pelos seguintes fornecedores:
++            </p>
++            <ul>
++                <li><strong>Vercel</strong> — alojamento e entrega do site e da área de cliente;</li>
++                <li><strong>Fornecedor de base de dados PostgreSQL</strong> e <strong>serviço de cache (Redis)</strong> — armazenamento dos dados da área de cliente e proteção contra tentativas abusivas de acesso;</li>
++                <li><strong>Cloudflare (R2)</strong> — armazenamento das fotografias de perfil;</li>
++                <li><strong>Resend</strong> — envio dos emails da área de cliente;</li>
++                <li><strong>FormSubmit</strong> — receção e encaminhamento das mensagens do formulário de contacto;</li>
++                <li><strong>Google (Gmail)</strong> — caixa de correio onde as mensagens e pedidos são recebidos;</li>
++                <li>contabilidade e autoridades, quanto aos dados de faturação, quando a lei o exija.</li>
++            </ul>
++            <p>Não vendemos dados pessoais.</p>
++
++            <h2>Tratamento fora do Espaço Económico Europeu</h2>
++            <p>
++                Alguns destes fornecedores estão sediados ou têm subcontratantes fora do Espaço Económico Europeu, nomeadamente nos
++                Estados Unidos. Nesses casos, as transferências baseiam-se na decisão de adequação da Comissão Europeia relativa ao
++                Quadro de Privacidade de Dados UE-EUA, para as entidades certificadas, ou nas cláusulas contratuais-tipo aprovadas pela
++                Comissão Europeia incluídas nos termos de tratamento de dados do fornecedor. Pode pedir informação sobre as garantias
++                aplicáveis através de <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>.
++            </p>
++
++            <h2>Durante quanto tempo guardamos os dados</h2>
++            <ul>
++                <li>Pedidos de contacto: {LEGAL.prazoContactos}.</li>
++                <li>Conta e registos do acompanhamento (incluindo avaliações): {LEGAL.prazoConta}. Ao eliminar a conta nas definições da área de cliente, o perfil e os registos associados são apagados.</li>
++                <li>Faturação: pelo prazo legal das obrigações fiscais e contabilísticas.</li>
++                <li>Registos de tentativas de acesso: até 24 horas; registos de sessões ativas: até 7 dias.</li>
++                <li>Cookies e armazenamento local: pelos períodos indicados na <Link href="/cookies">Política de Cookies</Link>.</li>
++            </ul>
++            <p>
++                Os dados necessários à defesa num litígio podem ser conservados pelo período estritamente necessário, com acesso limitado.
++            </p>
++
++            <h2>Os seus direitos</h2>
++            <p>
++                Pode pedir acesso, retificação, apagamento, limitação ou portabilidade dos seus dados e opor-se ao tratamento baseado
++                em interesse legítimo. Quando o tratamento se baseia no consentimento, pode retirá-lo a qualquer momento, sem afetar o
++                tratamento anterior. Envie o pedido para <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>; respondemos, em regra,
++                no prazo de um mês. Só pediremos elementos de identificação adicionais quando forem necessários e proporcionais.
++            </p>
++            <p>
++                Pode também apresentar reclamação à Comissão Nacional de Proteção de Dados em{" "}
++                <a href="https://www.cnpd.pt" target="_blank" rel="noopener noreferrer">www.cnpd.pt</a>, sem ter de nos contactar primeiro.
++            </p>
++
++            <h2>Dados obrigatórios e facultativos</h2>
++            <p>
++                Os campos assinalados como obrigatórios são os necessários para responder ou prestar o serviço pedido; sem eles pode
++                não ser possível fazê-lo. Os restantes são facultativos.
++            </p>
++
++            <h2>Segurança</h2>
++            <p>
++                O site usa ligação cifrada (HTTPS), sessões protegidas, proteção contra pedidos forjados (CSRF), limitação de
++                tentativas de início de sessão e acesso de administração restrito ao responsável. Nenhuma transmissão pela Internet
++                garante segurança absoluta.
++            </p>
++
++            <h2>Decisões automatizadas</h2>
++            <p>
++                As classificações apresentadas nas avaliações (por exemplo, «Bom» ou «Médio») são calculadas automaticamente a partir das
++                tabelas de referência publicadas na área de cliente e têm carácter meramente indicativo. Não são tomadas decisões
++                exclusivamente automatizadas que produzam efeitos jurídicos ou que o afetem de forma semelhante.
++            </p>
++
++            <h2>Menores</h2>
++            <p>
++                A área de cliente destina-se a maiores de 18 anos. O acompanhamento de menores é contratado com o respetivo
++                representante legal, que recebe a informação e presta as autorizações necessárias.
++            </p>
++
++            <h2>Ligações externas</h2>
++            <p>
++                As ligações para Instagram, Facebook, YouTube e WhatsApp conduzem a serviços de outras entidades, com políticas de
++                privacidade próprias. Ao entrar num grupo de WhatsApp, o seu número e perfil podem ficar visíveis para os restantes
++                participantes; para um contacto individual use o email ou o telefone acima.
++            </p>
++
++            <h2>Alterações</h2>
++            <p>
++                Esta política é atualizada quando mudarem os tratamentos ou fornecedores relevantes. A data no topo indica a versão em vigor.
++            </p>
++        </LegalPage>
++    );
++}
+diff --git a/src/app/reclamacoes/page.tsx b/src/app/reclamacoes/page.tsx
+new file mode 100644
+index 0000000..f2d820d
+--- /dev/null
++++ b/src/app/reclamacoes/page.tsx
+@@ -0,0 +1,54 @@
++import LegalPage from "@/components/legal/LegalPage";
++import { LEGAL, campo, responsavel } from "@/lib/legal/config";
++
++export const metadata = {
++    title: "Reclamações e Resolução de Litígios",
++    description: "Como apresentar uma reclamação, Livro de Reclamações Eletrónico e entidades de resolução alternativa de litígios.",
++};
++
++export default function ReclamacoesPage() {
++    const morada = campo(LEGAL.morada);
++
++    return (
++        <LegalPage title="Reclamações e Resolução de Litígios" path="/reclamacoes">
++            <h2>Contacto para reclamações</h2>
++            <p>
++                Pode apresentar uma reclamação sobre os serviços a {responsavel()} por email para{" "}
++                <a href={`mailto:${LEGAL.email}`}>{LEGAL.email}</a>
++                {morada && <>, por carta para {morada}</>} ou pelo telefone <a href={LEGAL.telefoneHref}>{LEGAL.telefone}</a>{" "}
++                ({LEGAL.notaChamada.toLowerCase()}).
++            </p>
++
++            <h2>Livro de Reclamações Eletrónico</h2>
++            <p>
++                Pode apresentar a sua reclamação no{" "}
++                <a href={LEGAL.livroReclamacoesUrl} target="_blank" rel="noopener noreferrer">
++                    Livro de Reclamações Eletrónico
++                </a>
++                . Não precisa de nos contactar antes por email. A reclamação é respondida no prazo legal (em regra, 15 dias úteis).
++            </p>
++
++            <h2>Resolução alternativa de litígios de consumo</h2>
++            <p>
++                Em caso de litígio de consumo, o consumidor pode recorrer a uma entidade de resolução alternativa de litígios (RAL)
++                competente. Para os serviços prestados por este prestador, as entidades relevantes são:
++            </p>
++            <ul>
++                {LEGAL.entidadesRal.map((e) => (
++                    <li key={e.url}>
++                        <strong>{e.nome}</strong> — {e.ambito}.{" "}
++                        <a href={e.url} target="_blank" rel="noopener noreferrer">{e.url.replace("https://", "")}</a>
++                    </li>
++                ))}
++            </ul>
++            <p>
++                A indicação destas entidades não constitui declaração de adesão voluntária a nenhuma delas. Mais informação e a lista
++                completa de entidades RAL em{" "}
++                <a href="https://www.consumidor.gov.pt" target="_blank" rel="noopener noreferrer">www.consumidor.gov.pt</a>.
++            </p>
++            <p>
++                O recurso à resolução alternativa de litígios não impede o recurso aos tribunais nem a outros meios previstos na lei.
++            </p>
++        </LegalPage>
++    );
++}
+diff --git a/src/components/auth/AuthModal/RegisterForm/components/BirthDateGenderFields.tsx b/src/components/auth/AuthModal/RegisterForm/components/BirthDateGenderFields.tsx
+index 2663978..6ae6864 100644
+--- a/src/components/auth/AuthModal/RegisterForm/components/BirthDateGenderFields.tsx
++++ b/src/components/auth/AuthModal/RegisterForm/components/BirthDateGenderFields.tsx
+@@ -21,6 +21,7 @@ export const BirthDateGenderFields = React.memo<BirthDateGenderFieldsProps>(({
+     disabled = false,
+ }) => {
+     return (
++        <div>
+         <div className="flex gap-2">
+             <Input
+                 id="birthDate"
+@@ -64,6 +65,10 @@ export const BirthDateGenderFields = React.memo<BirthDateGenderFieldsProps>(({
+                 )}
+             </div>
+         </div>
++        <p className="mt-1.5 text-[11px] leading-snug text-[var(--muted-foreground)]">
++            A data de nascimento e o género servem para usar as tabelas de referência corretas (por idade e género) nas tuas avaliações físicas.
++        </p>
++        </div>
+     );
+ });
+ 
+diff --git a/src/components/auth/AuthModal/RegisterForm/components/TermsCheckbox.tsx b/src/components/auth/AuthModal/RegisterForm/components/TermsCheckbox.tsx
+index c44222d..4741876 100644
+--- a/src/components/auth/AuthModal/RegisterForm/components/TermsCheckbox.tsx
++++ b/src/components/auth/AuthModal/RegisterForm/components/TermsCheckbox.tsx
+@@ -30,19 +30,23 @@ export const TermsCheckbox = React.memo<TermsCheckboxProps>(({
+                         disabled={disabled}
+                     />
+                     <span className="text-gray-300 font-semibold text-sm">
+-                        I agree to the{' '}
++                        Li e aceito as{' '}
+                         <a
+-                            href="/terms"
++                            href="/condicoes"
++                            target="_blank"
++                            rel="noopener noreferrer"
+                             className="font-medium text-[var(--primary)] hover:underline"
+                         >
+-                            terms of service
++                            Condições dos Serviços
+                         </a>
+-                        {' '}and{' '}
++                        {' '}e tomei conhecimento da{' '}
+                         <a
+-                            href="/privacy"
++                            href="/privacidade"
++                            target="_blank"
++                            rel="noopener noreferrer"
+                             className="font-medium text-[var(--primary)] hover:underline"
+                         >
+-                            privacy policy
++                            Política de Privacidade
+                         </a>
+                         .
+                     </span>
+diff --git a/src/components/legal/LegalPage.tsx b/src/components/legal/LegalPage.tsx
+new file mode 100644
+index 0000000..13c44dc
+--- /dev/null
++++ b/src/components/legal/LegalPage.tsx
+@@ -0,0 +1,77 @@
++import Link from "next/link";
++import { LEGAL, LEGAL_LINKS } from "@/lib/legal/config";
++
++interface LegalPageProps {
++    title: string;
++    /** Caminho da página atual, para realçar na navegação */
++    path: string;
++    children: React.ReactNode;
++}
++
++/**
++ * Layout comum das páginas legais: cabeçalho escuro (para o navbar fixo ficar legível),
++ * data de atualização, conteúdo em texto corrido e navegação entre as restantes páginas.
++ */
++export default function LegalPage({ title, path, children }: LegalPageProps) {
++    return (
++        <main className="min-h-screen bg-white">
++            <section className="bg-gray-900 pt-32 pb-12 md:pt-40 md:pb-16">
++                <div className="ui-container text-center px-4">
++                    <h1 className="font-fugazone text-3xl md:text-5xl text-white tracking-wide">{title}</h1>
++                    <div className="h-1.5 w-24 md:w-32 bg-primary rounded-full mx-auto mt-5" />
++                    <p className="mt-5 text-sm text-gray-300">Última atualização: {LEGAL.dataAtualizacao}</p>
++                </div>
++            </section>
++
++            <div className="ui-container px-4 py-12 md:py-16">
++                <div className="grid lg:grid-cols-12 gap-10">
++                    <article
++                        className={[
++                            "lg:col-span-8 text-gray-700 leading-relaxed text-[15px] md:text-base",
++                            "[&_h2]:font-montserrat [&_h2]:text-xl [&_h2]:md:text-2xl [&_h2]:font-bold [&_h2]:text-gray-900 [&_h2]:mt-10 [&_h2]:mb-3 [&_h2:first-child]:mt-0",
++                            "[&_h3]:font-semibold [&_h3]:text-gray-900 [&_h3]:mt-6 [&_h3]:mb-2",
++                            "[&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-3 [&_li]:mb-1",
++                            "[&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_a:hover]:opacity-80",
++                            "[&_table]:w-full [&_table]:text-sm [&_table]:border-collapse [&_table]:mb-4",
++                            "[&_th]:text-left [&_th]:bg-gray-50 [&_th]:p-2 [&_th]:border [&_th]:border-gray-200 [&_th]:font-semibold",
++                            "[&_td]:p-2 [&_td]:border [&_td]:border-gray-200 [&_td]:align-top",
++                        ].join(" ")}
++                    >
++                        {children}
++                    </article>
++
++                    <aside className="lg:col-span-4">
++                        <nav aria-label="Informação legal" className="lg:sticky lg:top-28 rounded-2xl border border-gray-200 bg-gray-50 p-6">
++                            <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3">Informação legal</p>
++                            <ul className="space-y-2 text-sm">
++                                {LEGAL_LINKS.map((l) => (
++                                    <li key={l.href}>
++                                        <Link
++                                            href={l.href}
++                                            aria-current={l.href === path ? "page" : undefined}
++                                            className={l.href === path
++                                                ? "font-bold text-primary"
++                                                : "text-gray-700 hover:text-primary transition-colors"}
++                                        >
++                                            {l.label}
++                                        </Link>
++                                    </li>
++                                ))}
++                                <li className="pt-2 border-t border-gray-200">
++                                    <a
++                                        href={LEGAL.livroReclamacoesUrl}
++                                        target="_blank"
++                                        rel="noopener noreferrer"
++                                        className="text-gray-700 hover:text-primary transition-colors"
++                                    >
++                                        Livro de Reclamações Eletrónico ↗
++                                    </a>
++                                </li>
++                            </ul>
++                        </nav>
++                    </aside>
++                </div>
++            </div>
++        </main>
++    );
++}
+diff --git a/src/lib/legal/config.ts b/src/lib/legal/config.ts
+new file mode 100644
+index 0000000..9cb76aa
+--- /dev/null
++++ b/src/lib/legal/config.ts
+@@ -0,0 +1,88 @@
++/**
++ * Informação legal do prestador — FONTE ÚNICA para todas as páginas legais,
++ * rodapé e avisos (privacidade, cookies, identificação, condições, reclamações).
++ *
++ * Os campos marcados com "__...__" têm de ser preenchidos com os dados reais de quem
++ * presta e fatura o serviço (nome civil ou firma, NIF, morada geográfica).
++ * O script publicar_alteracoes.cmd pede estes dados e substitui-os antes do commit.
++ * Não publicar dados de outra pessoa ou de um ginásio onde apenas decorram treinos.
++ */
++
++const PREENCHER = /^__.*__$/;
++
++/** Devolve o valor ou string vazia se ainda não tiver sido preenchido. */
++export function campo(valor: string): string {
++    return PREENCHER.test(valor.trim()) ? "" : valor.trim();
++}
++
++export const LEGAL = {
++    marca: "Fábio Lé Personal Trainer",
++    site: "www.fabiole.com",
++
++    // --- Identificação do prestador (obrigatório) -------------------------------
++    titular: "__TITULAR__",
++    nif: "__NIF__",
++    morada: "__MORADA__",
++    /** ex.: "Trabalhador independente (empresário em nome individual)" ou "Sociedade unipessoal por quotas" */
++    formaJuridica: "__FORMA_JURIDICA__",
++    /** Título profissional (TPTEF/IPDJ) — número e entidade emissora. Deixar vazio se não aplicável. */
++    tituloProfissional: "__TITULO_PROFISSIONAL__",
++    /** ex.: "Os preços indicados incluem IVA à taxa legal." ou "Isento de IVA nos termos do art. 53.º do CIVA." */
++    regimeIva: "__REGIME_IVA__",
++
++    // --- Contactos ---------------------------------------------------------------
++    email: "fabiole.pt@gmail.com",
++    telefone: "+351 964 553 301",
++    telefoneHref: "tel:+351964553301",
++    notaChamada: "Chamada para rede móvel nacional",
++
++    // --- Datas -------------------------------------------------------------------
++    dataAtualizacao: "28 de novembro de 2026",
++
++    // --- Prazos de conservação (política operacional — confirmar com o cliente) ----
++    prazoContactos: "até 12 meses após o último contacto, se não houver contratação",
++    prazoConta: "enquanto a conta estiver ativa e, depois do fim do acompanhamento, até 12 meses, salvo pedido de eliminação antecipada",
++
++    // --- Reclamações e RAL -------------------------------------------------------
++    livroReclamacoesUrl: "https://www.livroreclamacoes.pt/Inicio/",
++    entidadesRal: [
++        {
++            nome: "CICAP — Centro de Informação de Consumo e Arbitragem do Porto",
++            ambito: "contratos celebrados na Área Metropolitana do Porto, incluindo Vila Nova de Gaia",
++            url: "https://www.cicap.pt",
++        },
++        {
++            nome: "CNIACC — Centro Nacional de Informação e Arbitragem de Conflitos de Consumo",
++            ambito: "competência nacional supletiva, quando não exista outro centro de arbitragem competente",
++            url: "https://www.cniacc.pt",
++        },
++    ],
++} as const;
++
++/** true quando nome, NIF e morada estão preenchidos. */
++export function identificacaoCompleta(): boolean {
++    return Boolean(campo(LEGAL.titular) && campo(LEGAL.nif) && campo(LEGAL.morada));
++}
++
++/** Texto curto com titular e NIF para rodapé e avisos (vazio se não preenchido). */
++export function titularComNif(): string {
++    const t = campo(LEGAL.titular);
++    const n = campo(LEGAL.nif);
++    if (!t) return "";
++    return n ? `${t} · NIF ${n}` : t;
++}
++
++/** Nome a usar em frases ("o responsável é ..."): titular ou, na falta, a marca. */
++export function responsavel(): string {
++    return campo(LEGAL.titular) || LEGAL.marca;
++}
++
++/** Ligações das páginas legais (rodapé e navegação entre páginas). */
++export const LEGAL_LINKS = [
++    { href: "/informacao-legal", label: "Identificação do prestador" },
++    { href: "/privacidade", label: "Privacidade" },
++    { href: "/cookies", label: "Cookies" },
++    { href: "/condicoes", label: "Condições dos serviços" },
++    { href: "/livre-resolucao", label: "Livre resolução" },
++    { href: "/reclamacoes", label: "Reclamações e RAL" },
++] as const;
+diff --git a/src/lib/utils/routes.ts b/src/lib/utils/routes.ts
+index b19e539..4776a4f 100644
+--- a/src/lib/utils/routes.ts
++++ b/src/lib/utils/routes.ts
+@@ -9,6 +9,13 @@ export const VALID_ROUTES = [
+   '/contacto',
+   '/servicos',
+   '/sobre',
++  // Informação legal
++  '/privacidade',
++  '/cookies',
++  '/informacao-legal',
++  '/condicoes',
++  '/livre-resolucao',
++  '/reclamacoes',
+ ] as const;
+ 
+ /**
+-- 
+2.43.0
+
